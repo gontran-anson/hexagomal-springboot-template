@@ -193,6 +193,9 @@ Pas de logique métier dans un contrôleur : `ping()` répond `pong` tout seul, 
 l'opération, `@param`, `@return`, et chaque erreur métier déclarée (`throws NotFoundException`) et décrite
 (`@throws`). → [API-DOC.md](API-DOC.md), [ADR-0008](adr/0008-doc-api-par-la-javadoc.md)
 
+**Suppression logique** : `delete` remplit `deleted_at`, la ligne reste et les lectures JPA l'ignorent.
+→ [OUTILS.md §3](OUTILS.md#3-crud--crudpersistenceport-et-jpacrudadapter), [ADR-0009](adr/0009-suppression-logique.md)
+
 ### Adaptateur — `infrastructure/…/adapter/`
 
 Implémente un port SPI avec une technologie : JPA, disque, S3, Redis, RabbitMQ, client HTTP… C'est le seul

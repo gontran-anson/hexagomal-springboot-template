@@ -28,6 +28,9 @@ public interface CrudPersistencePort<T, ID> {
 
     boolean existsById(ID id);
 
-    /** Encore référencé ailleurs → {@code ConflictException}. */
+    /**
+     * Suppression logique : l'élément disparaît de toutes les lectures de ce port, mais reste en base ; ce qui le
+     * référençait garde sa référence. Une nouvelle référence vers lui est refusée ({@code existsById} → false).
+     */
     void deleteById(ID id);
 }

@@ -29,7 +29,7 @@ curl -O http://localhost:8080/files/uploads/<clé>.png
 | Montants | Nombres décimaux JSON (`9.99`), jamais de flottant arrondi côté serveur |
 | Création | `POST` → `201 Created`, URL de la ressource dans l'en-tête `Location` |
 | Modification | `PUT` = remplacement **complet** : tous les champs obligatoires sont renvoyés |
-| Suppression | `DELETE` → `204 No Content` |
+| Suppression | `DELETE` → `204 No Content`. La ressource disparaît de l'API ; les données qui la citaient gardent son identifiant, mais on ne peut plus la citer à nouveau (`422`) |
 | Champs obligatoires | Marqués *required* dans chaque schéma ; absents ou vides → `400` |
 
 ## Pagination
@@ -76,7 +76,7 @@ Toutes les erreurs ont le même format, [RFC 9457 *Problem Details*](https://www
 | --- | --- | --- |
 | `400` | Requête mal formée : champ manquant, mauvais type, JSON illisible. Détail par champ dans `errors`. | Corriger la requête |
 | `404` | La ressource n'existe pas (ou plus) | Vérifier l'identifiant |
-| `409` | Conflit avec l'état actuel : doublon, ressource encore utilisée ailleurs, opération déjà en cours | Relire l'état, puis réessayer ou renoncer |
+| `409` | Conflit avec l'état actuel : doublon, opération déjà en cours | Relire l'état, puis réessayer ou renoncer |
 | `413` | Corps ou fichier trop gros | Réduire la taille |
 | `422` | Requête valide, mais refusée par une règle métier (`detail` explique laquelle) | Ne pas réessayer telle quelle |
 | `500` | Erreur inattendue côté serveur. Le détail n'est jamais exposé ; il est dans les journaux. | Réessayer plus tard, signaler si persistant |

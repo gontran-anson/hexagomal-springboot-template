@@ -15,7 +15,8 @@ Lire avant de coder : `docs/ARCHITECTURE.md` (règles + « Ajouter une fonctionn
   `@Bean` (typé par le port API) dans `launcher/…/<feature>/<Feature>Configuration` (ADR-0006).
 - Port SPI = ce que le domaine appelle dehors : interface dans `domain/…/<feature>/port/spi/` (persistance : étendre
   `CrudPersistencePort`), implémentée par un adaptateur dans `infrastructure/…/<feature>/adapter/` (persistance :
-  étendre `JpaCrudAdapter`, entité qui étend `AuditableEntity`).
+  étendre `JpaCrudAdapter`, entité qui étend `AuditableEntity`). Suppression logique partout (ADR-0009) : toute table a
+  `deleted_at` ; requête native → ajouter `deleted_at IS NULL` ; unicité → index partiel `WHERE deleted_at IS NULL`.
 - Fichiers, cache, verrous, messages, transactions : injecter `ObjectStoragePort`, `FileServicePort`, `CachePort`,
   `LockPort`, `MessagePublisherPort`, `TransactionPort` (handlers : `@Bean MessageHandler`). Ne pas utiliser S3Client, RedisTemplate ni
   RabbitTemplate hors de `common/adapter` ; technologie choisie par `app.<outil>.driver` (ADR-0007, docs/OUTILS.md).

@@ -96,9 +96,18 @@ class UserJpaAdapter extends JpaCrudAdapter<User, UserEntity, UUID> implements U
 ```
 
 **Intégrité** — `JpaCrudAdapter` traduit toute violation de contrainte SQL (unicité, clé étrangère) en
-`ConflictException` : un doublon ou la suppression d'une ligne encore référencée donne un **409**, pas un 500.
+`ConflictException` : un doublon donne un **409**, pas un 500.
 
-**`AuditableEntity`** — superclasse de toute entité : `created_at` / `updated_at` remplis par Hibernate.
+**Suppression logique** ([ADR-0009](adr/0009-suppression-logique.md)) — `deleteById` ne détruit rien : Hibernate
+remplit `deleted_at` (`@SoftDelete` sur `AuditableEntity`) et toutes les lectures JPA ignorent ensuite la ligne.
+Les références existantes vers elle restent valides ; une nouvelle référence est refusée (422). Pièges :
+
+- requête SQL native (`nativeQuery = true`) : ajouter `deleted_at IS NULL` soi-même ;
+- unicité : la valeur d'une ligne supprimée reste prise. PostgreSQL :
+  `CREATE UNIQUE INDEX "uq_users_email" ON "users" ("email") WHERE "deleted_at" IS NULL;` (impossible sur H2).
+
+**`AuditableEntity`** — superclasse de toute entité : `created_at` / `updated_at` remplis par Hibernate,
+`deleted_at` pour la suppression logique (la table doit avoir les trois colonnes).
 `JpaCrudAdapter` trie par `createdAt, id` : sans ordre explicite, une base peut renvoyer les lignes dans un
 ordre différent d'une page à l'autre (doublons, trous).
 

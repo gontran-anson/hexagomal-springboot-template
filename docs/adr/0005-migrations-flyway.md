@@ -16,7 +16,8 @@ sans revue, sans historique, sans retour arrière, et sans jamais supprimer ni r
   **refuse de démarrer** sinon. Une migration oubliée casse les tests fonctionnels, pas la production.
 - H2 tourne en mode PostgreSQL (`MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE`) : les migrations sont écrites une fois
   pour les deux. Identifiants entre guillemets et en minuscules.
-- Le générateur écrit la migration de chaque module (table, clés étrangères, index des clés étrangères).
+- Le générateur écrit la migration de chaque module (table, colonnes `created_at`/`updated_at`/`deleted_at`,
+  clés étrangères, index des clés étrangères).
 - Une migration appliquée ne se modifie jamais ; on en ajoute une nouvelle.
 
 ## Conséquences

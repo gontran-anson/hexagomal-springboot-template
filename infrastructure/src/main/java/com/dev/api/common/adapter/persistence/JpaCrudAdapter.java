@@ -68,14 +68,10 @@ public abstract class JpaCrudAdapter<M, E extends AuditableEntity, ID> implement
         return jpa.existsById(id);
     }
 
-    /** Encore référencé par une autre table (clé étrangère) → {@link ConflictException} (409). */
+    /** Suppression logique (voir {@link AuditableEntity}) : la ligne reste, ses références aussi. */
     @Override
     public void deleteById(ID id) {
-        try {
-            jpa.deleteById(id);
-        } catch (DataIntegrityViolationException e) {
-            throw new ConflictException("still referenced by other data");
-        }
+        jpa.deleteById(id);
     }
 
     private static String rootMessage(Throwable e) {

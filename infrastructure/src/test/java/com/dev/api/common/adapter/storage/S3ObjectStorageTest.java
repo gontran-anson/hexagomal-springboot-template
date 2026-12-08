@@ -29,7 +29,8 @@ class S3ObjectStorageTest extends ObjectStorageContractTest {
             .withEnv("RUSTFS_ACCESS_KEY", "test-access")
             .withEnv("RUSTFS_SECRET_KEY", "test-secret")
             .withExposedPorts(9000)
-            .waitingFor(Wait.forListeningPort());
+            // Le port s'ouvre avant que le service soit prêt (503 au début) : attendre une vraie réponse.
+            .waitingFor(Wait.forHttp("/").forPort(9000).forStatusCodeMatching(code -> code != 503));
 
     private S3ObjectStorage storage;
 

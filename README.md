@@ -9,7 +9,8 @@ Il démarre sans rien installer (H2 en mémoire) et fournit :
   - **cache** façon BentoCache : mémoire + Redis, bus d'invalidation, anti-ruée, période de grâce ;
   - **verrous** distribués (mémoire ou Redis) et **transactions** ;
   - **messages** : publication / abonnement (mémoire ou RabbitMQ, avec file d'erreurs) ;
-  - erreurs uniformes (RFC 9457), pagination, persistance CRUD générique (JPA), migrations SQL (Flyway) ;
+  - erreurs uniformes (RFC 9457), pagination, persistance CRUD générique (JPA) avec **suppression logique**,
+    migrations SQL (Flyway) ;
 - une **documentation d'API** interactive (Scalar, `/docs`) écrite… dans la Javadoc ;
 - un **générateur** qui crée un module CRUD complet (contrôleur → port API → service → port SPI → table SQL,
   tests compris) en une commande, avec relations entre modèles, et qui sait aussi le supprimer.

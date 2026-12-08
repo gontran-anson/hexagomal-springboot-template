@@ -48,7 +48,7 @@ Pour `java scripts/GenerateModule.java BlogPost title:String` (package `blogpost
 | application | `controller/BlogPostRequest.java` `BlogPostResponse.java` | Contrat JSON, validation (`@NotBlank` / `@NotNull`), champs documentés (`@param`) |
 | application | `controller/BlogPostController.java` | La ressource `/blog-posts` : 5 méthodes, une par endpoint, avec leur Javadoc et leurs `throws` (= la doc `/docs`) |
 | launcher | `BlogPostConfiguration.java` | `@Bean BlogPostServicePort` : le service reçoit ses ports SPI |
-| launcher (test) | `BlogPostCrudTest.java` | Test fonctionnel HTTP : cycle de vie complet, 400, 404 (+ 422 et 409 avec références) |
+| launcher (test) | `BlogPostCrudTest.java` | Test fonctionnel HTTP : cycle de vie complet (ligne conservée après suppression), 400, 404 (+ 422 et référence vers un supprimé) |
 | launcher (resources) | `db/migration/V<horodatage>__create_blog_posts.sql` | La table, ses clés étrangères et leurs index |
 
 Le package racine est détecté automatiquement (celui de la classe `@SpringBootApplication`).
@@ -61,7 +61,7 @@ Le package racine est détecté automatiquement (celui de la classe `@SpringBoot
 | GET | `/blog-posts?page=0&size=20` | `listBlogPosts` | `200` page (`items`, `page`, `size`, `totalElements`, `totalPages`) | — |
 | GET | `/blog-posts/{id}` | `getBlogPost` | `200` | `404` |
 | PUT | `/blog-posts/{id}` | `updateBlogPost` | `200` (remplacement complet) | `400`, `404`, `422` |
-| DELETE | `/blog-posts/{id}` | `deleteBlogPost` | `204` | `404`, `409` encore référencé |
+| DELETE | `/blog-posts/{id}` | `deleteBlogPost` | `204` (suppression logique) | `404` |
 
 Toutes les erreurs sont au format `application/problem+json` (voir [OUTILS.md](OUTILS.md#1-erreurs--exceptions-métier-et-controller-advice)).
 
@@ -81,8 +81,8 @@ traverse les frontières entre fonctionnalités).
 | --- | --- |
 | Domaine | `PostService` reçoit `UserPersistencePort` ; `create` / `update` refusent un `authorId` inconnu → `BusinessRuleException` (**422**) |
 | SQL | `"author_id" UUID NOT NULL REFERENCES "users" ("id")` + un index sur `author_id` |
-| Suppression | Supprimer un `User` encore référencé par un `Post` → la base refuse, `JpaCrudAdapter` traduit en `ConflictException` (**409**) |
-| Tests | Unitaire : refus d'une référence inconnue. Fonctionnel : 422 sur référence inconnue, 409 sur suppression d'un parent référencé |
+| Suppression | Supprimer un `User` référencé par un `Post` est permis (suppression logique) : le `Post` garde son `authorId`, mais aucun nouveau `Post` ne peut viser ce `User` (**422**) |
+| Tests | Unitaire : refus d'une référence inconnue. Fonctionnel : 422 sur référence inconnue, référence conservée puis refusée après suppression du parent |
 
 Contraintes :
 
@@ -121,7 +121,7 @@ les fichiers comme du code écrit à la main. Les ajustements les plus courants 
 | Une contrainte de format (« email valide ») | Annotation sur `XxxRequest` (`@Email`, `@Size`…) (→ 400) |
 | Un champ optionnel | Retirer `@NotNull` du `Request`, le `requireNonNull` du modèle, `nullable = false` de l'entité, **et** une migration `ALTER TABLE … ALTER COLUMN … DROP NOT NULL` |
 | Un nouveau champ | Modèle, `Request`, `Response`, entité, `Command` du port API **+ une nouvelle migration** `ALTER TABLE … ADD COLUMN` |
-| Une unicité (« email unique ») | Migration `CREATE UNIQUE INDEX` (un doublon devient un 409 automatiquement) ; pour un message clair, vérifier aussi dans le service → `ConflictException` |
+| Une unicité (« email unique ») | Vérifier dans le service (`existsByEmail`, qui ignore les supprimés) → `ConflictException` ; garantie en base sur PostgreSQL : index unique **partiel** `… WHERE "deleted_at" IS NULL` (voir [ADR-0009](adr/0009-suppression-logique.md)) |
 | Une requête de recherche | Méthode sur le port SPI + implémentation dans `XxxJpaAdapter` + méthode sur le port API et le service + méthode du contrôleur |
 | Une opération inutile (pas de DELETE) | Supprimer la méthode du contrôleur, du port API et du service, et les tests associés |
 | Une modification partielle | Une méthode nommée par l'intention (`rename`, `archive`) sur le port API plutôt qu'un PATCH générique |

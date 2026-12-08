@@ -572,6 +572,7 @@ public class GenerateModule {
         }
         columns.add("\"created_at\" TIMESTAMP(6) WITH TIME ZONE");
         columns.add("\"updated_at\" TIMESTAMP(6) WITH TIME ZONE");
+        columns.add("\"deleted_at\" TIMESTAMP(6) WITH TIME ZONE");   // suppression logique (AuditableEntity)
 
         StringBuilder sql = new StringBuilder("-- Module " + model + " (généré). Une migration appliquée ne se modifie plus : en ajouter une nouvelle.\n");
         sql.append("CREATE TABLE \"").append(vars.get("table")).append("\" (\n    ")
@@ -639,7 +640,7 @@ public class GenerateModule {
         String refDoc = refs ? "\n     * @throws BusinessRuleException " + join(refModels, r -> "un " + r, " ou ") + " référencé n'existe pas" : "";
         String refSig = refs ? ", BusinessRuleException" : "";
         List<String> extra = new ArrayList<>(List.of("{{BASE}}.common.controller.PageResponse", "{{BASE}}.common.model.PageQuery",
-                "{{BASE}}.common.exception.ConflictException", "{{BASE}}.common.exception.NotFoundException",
+                "{{BASE}}.common.exception.NotFoundException",
                 "{{BASE}}.{{pkg}}.model.{{M}}", "{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort",
                 "jakarta.validation.Valid", "org.springframework.http.HttpStatus", "org.springframework.http.ResponseEntity",
                 "org.springframework.web.bind.annotation.DeleteMapping", "org.springframework.web.bind.annotation.GetMapping",
@@ -732,14 +733,16 @@ public class GenerateModule {
                     /**
                      * Supprimer un {{M}}.
                      *
+                     * Le {{M}} n'est plus visible dans l'API, mais il est conservé (suppression logique) : les données
+                     * qui le référencent gardent leur référence. Il ne peut plus être référencé à nouveau.
+                     *
                      * @param id identifiant du {{M}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
                      * @return le {{M}} est supprimé
                      * @throws NotFoundException aucun {{M}} avec cet identifiant
-                     * @throws ConflictException ce {{M}} est encore référencé par d'autres données
                      */
                     @DeleteMapping("/{id}")
                     @ResponseStatus(HttpStatus.NO_CONTENT)
-                    public void delete{{M}}(@PathVariable UUID id) throws NotFoundException, ConflictException {
+                    public void delete{{M}}(@PathVariable UUID id) throws NotFoundException {
                         {{ms}}.delete(id);
                     }
                 }
@@ -780,20 +783,26 @@ public class GenerateModule {
                     }
 
                     @Test
-                    void a_referenced_{{firstRefLower}}_cannot_be_deleted() throws Exception {
+                    void a_deleted_{{firstRefLower}}_stays_referenced_but_cannot_be_referenced_again() throws Exception {
                         String referencedId = {{FirstRef}}CrudTest.createOne(this);
-                        assertThat(send("POST", PATH, BODY.formatted({{refsWithFirst}})).status()).isEqualTo(201);
+                        Reply created = send("POST", PATH, BODY.formatted({{refsWithFirst}}));
+                        assertThat(created.status()).isEqualTo(201);
 
-                        assertThat(send("DELETE", {{FirstRef}}CrudTest.PATH + "/" + referencedId, null).status()).isEqualTo(409);
+                        assertThat(send("DELETE", {{FirstRef}}CrudTest.PATH + "/" + referencedId, null).status()).isEqualTo(204);
+
+                        Reply kept = get(PATH + "/" + created.body().get("id").asString());
+                        assertThat(kept.body().get("{{firstRefField}}").asString()).isEqualTo(referencedId);
+                        assertThat(send("POST", PATH, BODY.formatted({{refsWithFirst}})).status()).isEqualTo(422);
                     }
                 """.replace("{{randomRefs}}", join(refFields, f -> "UUID.randomUUID()", ", "))
                 .replace("{{FirstRef}}", refFields.isEmpty() ? "" : refFields.get(0).ref())
                 .replace("{{firstRefLower}}", refFields.isEmpty() ? "" : separated(refFields.get(0).ref(), "_"))
+                .replace("{{firstRefField}}", refFields.isEmpty() ? "" : refFields.get(0).name())
                 .replace("{{refsWithFirst}}", refsWithFirst());
         List<String> extra = new ArrayList<>(List.of("{{BASE}}.FunctionalTest", "org.junit.jupiter.api.Test",
-                "tools.jackson.databind.JsonNode", "java.util.List"));
+                "tools.jackson.databind.JsonNode", "java.util.List", "java.util.UUID",
+                "org.springframework.beans.factory.annotation.Autowired", "org.springframework.jdbc.core.JdbcTemplate"));
         for (String r : refModels) extra.add("{{BASE}}." + r.toLowerCase() + "." + r + "CrudTest");
-        if (!refFields.isEmpty()) extra.add("java.util.UUID");
 
         return render("""
                 package {{BASE}}.{{pkg}};
@@ -815,6 +824,9 @@ public class GenerateModule {
                             \""";
 
                     private static final List<String> FIELDS = List.of({{fieldNames}});
+
+                    @Autowired
+                    JdbcTemplate jdbc;
 
                     /** Crée un {{M}} (et ce qu'il référence) via l'API ; retourne son id. */
                     public static String createOne(FunctionalTest api) throws Exception {
@@ -853,6 +865,9 @@ public class GenerateModule {
 
                         assertThat(send("DELETE", PATH + "/" + id, null).status()).isEqualTo(204);
                         assertThat(get(PATH + "/" + id).status()).isEqualTo(404);
+                        // Suppression logique : la ligne reste en base, datée.
+                        assertThat(jdbc.queryForObject("SELECT \\"deleted_at\\" IS NOT NULL FROM \\"{{table}}\\" WHERE \\"id\\" = ?",
+                                Boolean.class, UUID.fromString(id))).isTrue();
                     }
 
                     @Test

@@ -45,7 +45,12 @@ _Éviter_ : lever `ResponseStatusException` ou toute exception Spring depuis le 
 
 **Référence** :
 Un champ qui désigne un autre modèle par son identifiant (`authorId` → `User`). Jamais un objet imbriqué.
-Côté SQL : une clé étrangère. Référence inconnue → 422 ; suppression d'un modèle encore référencé → 409.
+Côté SQL : une clé étrangère. Référence inconnue ou supprimée → 422 ; supprimer un modèle référencé est permis
+(suppression logique : les références existantes restent).
+
+**Suppression logique** :
+Un `delete` remplit `deleted_at` au lieu d'effacer la ligne ; elle disparaît de l'API mais reste en base (ADR-0009).
+_Éviter_ : « archiver » pour ce sens — `archive` est une opération métier visible, distincte de la suppression.
 
 **Migration** :
 Un fichier SQL `V<horodatage>__<description>.sql` appliqué par Flyway. Seule source du schéma (ADR-0005).
