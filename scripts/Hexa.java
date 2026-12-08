@@ -157,7 +157,10 @@ public class Hexa {
             if (!repo.isEmpty()) run(List.of("git", "remote", "add", "origin", repo));
         }
 
-        // 5. Premier module.
+        // 5. create.sh ne sert qu'à créer un projet depuis le template : inutile dans le projet créé.
+        Files.deleteIfExists(ROOT.resolve("create.sh"));
+
+        // 6. Premier module.
         if (!module.isEmpty() && script("GenerateModule.java", List.of(module.split("\\s+"))) != 0) return 1;
 
         System.out.printf("""

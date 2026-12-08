@@ -19,10 +19,22 @@ Dépôt : <https://github.com/gontran-anson/hexagomal-springboot-template>
 
 ## Créer un projet
 
+Une commande (prérequis : git, Java 17+) — elle télécharge le template dans `./mon-projet` et lance l'assistant :
+
 ```bash
-git clone --depth 1 git@github.com:gontran-anson/hexagomal-springboot-template.git mon-projet
+curl -fsSL https://raw.githubusercontent.com/gontran-anson/hexagomal-springboot-template/main/create.sh | sh -s mon-projet
+```
+
+Sans nom (`… | sh`), le dossier est demandé. Le script ([create.sh](create.sh)) vérifie git et Java, refuse un dossier
+existant, clone le template puis lance `./hexa init` ; les réponses se tapent au clavier, même via `curl | sh`.
+(`java` seul ne sait pas exécuter un script distant : d'où ce petit lanceur `sh`.)
+
+Windows, ou sans `curl` :
+
+```bash
+git clone --depth 1 https://github.com/gontran-anson/hexagomal-springboot-template.git mon-projet
 cd mon-projet
-./hexa init          # Windows : hexa init
+hexa init            # ./hexa init sous macOS / Linux
 ```
 
 L'assistant pose les questions une à une (Entrée = valeur proposée), récapitule, puis applique :
@@ -44,6 +56,14 @@ L'assistant pose les questions une à une (Entrée = valeur proposée), récapit
 Il renomme le package (sources déplacées), le `groupId`/`artifactId` des 5 `pom.xml`, le nom de l'application, le
 titre de la doc, règle les drivers dans `application.yaml`, met l'URL du dépôt partout, réinitialise git et
 génère le premier module. Rien n'est modifié avant la confirmation finale.
+
+Ensuite :
+
+```bash
+cd mon-projet
+./hexa dev           # l'API tourne : http://localhost:8080/docs
+./hexa test          # tout est vert
+```
 
 ## Commandes
 
@@ -117,6 +137,7 @@ application/     Entrée HTTP (REST).                   contrôleurs → appelle
 infrastructure/  Adaptateurs (BDD, S3, Redis, Rabbit). implémentent les ports SPI
 launcher/        Assemblage + démarrage.               main · *Configuration · migrations SQL · tests fonctionnels
 hexa, hexa.cmd   Les commandes du projet.              init · module:create · migration:create · dev · test…
+create.sh        Création en une ligne (curl | sh).    supprimé du projet créé par ./hexa init
 scripts/         Ce que ./hexa appelle.                Hexa.java · GenerateModule.java · SetRepository.java · verify-generator.sh
 compose.dev.yaml Redis, RabbitMQ, RustFS en local.     pour essayer les drivers réels
 ```

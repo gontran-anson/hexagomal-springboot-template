@@ -1,3 +1,4 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
 /hexa text eol=lf
+/create.sh text eol=lf
