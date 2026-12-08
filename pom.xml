@@ -19,7 +19,7 @@
 
 	<!--
 		Dépôt du projet : source unique de l'URL (README, doc…). Pour la changer partout :
-		java scripts/SetRepository.java <nouvelle URL git>
+		./hexa repo:set <nouvelle URL git>
 		Sans ces balises, le projet hériterait de l'URL de Spring Boot (le parent).
 	-->
 	<url>https://github.com/gontran-anson/hexagomal-springboot-template</url>
@@ -45,6 +45,8 @@
 		<therapi.version>0.16.0</therapi.version>
 		<scalar.version>0.12.4</scalar.version>
 		<awssdk.version>2.60.1</awssdk.version>
+		<!-- spring-boot:run ne s'exécute que dans launcher (sinon « -am » tente de lancer chaque module). -->
+		<spring-boot.run.skip>true</spring-boot.run.skip>
 	</properties>
 
 	<dependencyManagement>

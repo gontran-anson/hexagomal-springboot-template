@@ -270,7 +270,7 @@ tourne avec `./mvnw verify`. **S'il casse, on corrige le code, pas la règle** �
 ### Le cas courant : un modèle avec son CRUD → le générateur
 
 ```bash
-java scripts/GenerateModule.java Order customer:String amount:BigDecimal
+./hexa module:create Order customer:String amount:BigDecimal
 ./mvnw verify
 ```
 

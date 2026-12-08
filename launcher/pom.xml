@@ -9,6 +9,10 @@
 		<version>0.0.1-SNAPSHOT</version>
 	</parent>
 
+	<properties>
+		<spring-boot.run.skip>false</spring-boot.run.skip>
+	</properties>
+
 	<artifactId>launcher</artifactId>
 	<name>launcher</name>
 	<description>Point d'entrée : main Spring Boot, câblage des cas d'usage, configuration, tests fonctionnels.</description>
@@ -74,7 +78,7 @@
 	</dependencies>
 
 	<build>
-		<finalName>api</finalName>
+		<finalName>${project.parent.artifactId}</finalName>
 		<plugins>
 			<plugin>
 				<groupId>org.springframework.boot</groupId>

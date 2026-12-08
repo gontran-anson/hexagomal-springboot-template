@@ -6,9 +6,10 @@ Lire avant de coder : `docs/ARCHITECTURE.md` (règles + « Ajouter une fonctionn
 
 ## Règles impératives
 
-- Nouveau modèle avec CRUD → `java scripts/GenerateModule.java <Modèle> <champ:Type>...` d'abord (référence :
-  `author:User`), puis modifier le code généré. Ne pas écrire un CRUD à la main. Retirer : `--remove <Modèle>`.
-- Après toute modification du générateur ou des classes communes qu'il utilise : `./scripts/verify-generator.sh`.
+- Nouveau modèle avec CRUD → `./hexa module:create <Modèle> <champ:Type>...` d'abord (référence :
+  `author:User`), puis modifier le code généré. Ne pas écrire un CRUD à la main. Retirer : `./hexa module:remove <Modèle>`.
+  Toutes les commandes : `./hexa` (init, module:*, migration:create, repo:set, dev, test).
+- Après toute modification du générateur ou des classes communes qu'il utilise : `./hexa generator:verify`.
 - `domain/pom.xml` n'a **aucune** dépendance compile. Jamais Spring, JPA, Jackson ni Lombok dans le domaine.
 - Port API = ce que le contrôleur appelle : une interface par ressource `domain/…/<feature>/port/api/<Res>ServicePort`,
   implémentée par `domain/…/<feature>/service/<Res>Service` (`final`, ports SPI par constructeur). Déclarée en
@@ -31,7 +32,8 @@ Lire avant de coder : `docs/ARCHITECTURE.md` (règles + « Ajouter une fonctionn
 - Erreurs : lever `NotFoundException` / `ConflictException` / `BusinessRuleException` depuis le domaine ;
   jamais de try/catch ni de `ResponseEntity` d'erreur dans un contrôleur (ADR-0004, `ApiExceptionHandler`).
 - L'entité JPA ne sort jamais d'`infrastructure`. Colonnes nommées explicitement (`@Column(name = …)`).
-- Tout changement de schéma = une **nouvelle** migration `launcher/src/main/resources/db/migration/V<yyyyMMddHHmmss>__x.sql`
+- Tout changement de schéma = une **nouvelle** migration (`./hexa migration:create <description>`)
+  `launcher/src/main/resources/db/migration/V<yyyyMMddHHmmss>__x.sql`
   (ADR-0005). Ne jamais modifier une migration existante ni repasser `ddl-auto` à autre chose que `validate`.
 - Une référence entre modèles = un `UUID xxxId` + clé étrangère, jamais un objet ou un `@ManyToOne` entre fonctionnalités.
 - Toute nouvelle méthode de service a son test unitaire (fakes : `InMemoryCrudPersistence`, `InMemoryObjectStorage`, pas de mocks) ;

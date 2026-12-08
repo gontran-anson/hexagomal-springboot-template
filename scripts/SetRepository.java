@@ -29,7 +29,7 @@ public class SetRepository {
 
     static final Pattern SSH = Pattern.compile("git@([^:/\\s]+):([\\w.\\-/]+?)(?:\\.git)?/?");
     static final Pattern HTTPS = Pattern.compile("https://([^/\\s]+)/([\\w.\\-/]+?)(?:\\.git)?/?");
-    static final Set<String> SKIPPED_DIRS = Set.of(".git", "target", "node_modules", ".idea", ".mvn", "storage");
+    static final Set<String> SKIPPED_DIRS = Set.of(".git", "target", "node_modules", ".idea", ".mvn");
     static final Set<String> TEXT = Set.of("md", "xml", "yaml", "yml", "java", "sh", "properties", "txt", "json", "sql");
 
     public static void main(String[] args) throws IOException {
@@ -88,7 +88,9 @@ public class SetRepository {
     }
 
     static boolean isText(Path root, Path file) {
-        for (Path part : root.relativize(file)) if (SKIPPED_DIRS.contains(part.toString())) return false;
+        Path relative = root.relativize(file);
+        if (relative.getName(0).toString().equals("storage")) return false;   // fichiers uploadés (driver local), pas le package adapter/storage
+        for (Path part : relative) if (SKIPPED_DIRS.contains(part.toString())) return false;
         String name = file.getFileName().toString();
         int dot = name.lastIndexOf('.');
         return dot > 0 && TEXT.contains(name.substring(dot + 1));

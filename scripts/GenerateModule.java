@@ -245,9 +245,9 @@ public class GenerateModule {
                   GET    %s?page=0&size=20       lister     → 200
                   GET    %s/{id}                 lire       → 200 | 404
                   PUT    %s/{id}                 remplacer  → 200 | 404
-                  DELETE %s/{id}                 supprimer  → 204 | 404 | 409 si référencé
+                  DELETE %s/{id}                 supprimer  → 204 | 404 (suppression logique)
 
-                Ensuite : ./mvnw verify   (puis ajoutez vos règles métier dans %sService.java)"""
+                Ensuite : ./hexa test   (puis ajoutez vos règles métier dans %sService.java)"""
                 .formatted(M, files.size(), M, path, path, path, path, path, M));
     }
 
@@ -951,7 +951,7 @@ public class GenerateModule {
             }
         }
         for (Path m : migrations) Files.delete(m);
-        System.out.println("Module " + model + " supprimé. Ensuite : ./mvnw verify");
+        System.out.println("Module " + model + " supprimé. Ensuite : ./hexa test");
     }
 
     // ------------------------------------------------------------------------------------------------

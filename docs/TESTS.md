@@ -14,7 +14,7 @@ avec le moins d'outillage possible.
 Le [générateur](GENERATEUR.md) produit pour chaque module un test unitaire (`XxxServiceTest`) et un test
 fonctionnel (`XxxCrudTest` : cycle de vie complet avec ligne conservée après suppression, 400, 404, et 422 s'il a
 des références).
-Le générateur lui-même est vérifié par `./scripts/verify-generator.sh` (sur une copie jetable du projet).
+Le générateur lui-même est vérifié par `./hexa generator:verify` (sur une copie jetable du projet).
 
 ## Unitaire : le domaine se teste sans framework
 

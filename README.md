@@ -15,16 +15,49 @@ Il démarre sans rien installer (H2 en mémoire) et fournit :
 - un **générateur** qui crée un module CRUD complet (contrôleur → port API → service → port SPI → table SQL,
   tests compris) en une commande, avec relations entre modèles, et qui sait aussi le supprimer.
 
-```bash
-java scripts/GenerateModule.java User firstName:String email:String age:Integer   # → /users, prêt et testé
-java scripts/GenerateModule.java Post title:String author:User                    # → /posts, référence un User
-java scripts/GenerateModule.java --remove Post                                    # retire le module
-```
-
 Dépôt : <https://github.com/gontran-anson/hexagomal-springboot-template>
 
+## Créer un projet
+
 ```bash
-git clone git@github.com:gontran-anson/hexagomal-springboot-template.git
+git clone --depth 1 git@github.com:gontran-anson/hexagomal-springboot-template.git mon-projet
+cd mon-projet
+./hexa init          # Windows : hexa init
+```
+
+L'assistant pose les questions une à une (Entrée = valeur proposée), récapitule, puis applique :
+
+```
+  ? Nom du projet (artifactId) [mon-projet] :
+  ? groupId Maven [com.example] : com.acme
+  ? Package Java racine [com.acme.monprojet] :
+  ? Titre de l'API (page /docs) [Mon projet] :
+  ? URL du dépôt git (vide = plus tard, ./hexa repo:set) : git@github.com:acme/mon-projet.git
+  ? Stockage des fichiers (local | s3) [local] :
+  ? Cache (memory | redis) [memory] :
+  ? Verrous (memory | redis) [memory] :
+  ? Messages (memory | rabbitmq) [memory] :
+  ? Premier module à générer (vide = aucun) : Product name:String price:BigDecimal
+  ? Repartir d'un historique git vierge (supprime celui du template) ? (o/n) [o] :
+```
+
+Il renomme le package (sources déplacées), le `groupId`/`artifactId` des 5 `pom.xml`, le nom de l'application, le
+titre de la doc, règle les drivers dans `application.yaml`, met l'URL du dépôt partout, réinitialise git et
+génère le premier module. Rien n'est modifié avant la confirmation finale.
+
+## Commandes
+
+Une seule entrée pour tout, `./hexa` (sans argument : la liste) :
+
+```bash
+./hexa module:create User firstName:String email:String age:Integer   # → /users, prêt et testé
+./hexa module:create Post title:String author:User                    # → /posts, référence un User
+./hexa module:remove Post                                             # retire le module
+./hexa migration:create add_phone_to_users                            # migration SQL vide, bien horodatée
+./hexa repo:set git@github.com:acme/orders-api.git                    # change l'URL du dépôt partout
+./hexa dev                                                            # lance l'API → http://localhost:8080/docs
+./hexa test                                                           # ./mvnw verify
+./hexa generator:verify                                               # après une modification du générateur
 ```
 
 | Document | Pour quoi faire |
@@ -44,13 +77,13 @@ RabbitMQ et S3 sont simplement ignorés ; avec `docker compose -f compose.dev.ya
 les vrais services ([OUTILS.md](docs/OUTILS.md)).
 
 ```bash
-./mvnw verify                                  # compile + tous les tests (unitaires, fonctionnels, architecture)
-java -jar launcher/target/api.jar              # lance l'API (jar produit par `verify`) sur http://localhost:8080
-
-# En dev, avec rechargement du code du launcher uniquement :
-./mvnw install -DskipTests                     # une fois, et après chaque modif de domain/application/infrastructure
-./mvnw -pl launcher spring-boot:run
+./hexa dev                                     # lance l'API sur http://localhost:8080 (recompile les 4 modules)
+./hexa test                                    # compile + tous les tests (unitaires, fonctionnels, architecture)
+java -jar launcher/target/*.jar                # le jar produit par `./hexa test`, nommé comme le projet
 ```
+
+Les tests fonctionnels tournent toujours sur les drivers mémoire/local, quels que soient ceux de
+`application.yaml` : pas besoin de Redis ni de RabbitMQ pour `./hexa test`.
 
 ## Endpoints de base (module `common`)
 
@@ -83,25 +116,18 @@ domain/          Le cœur. Java pur, zéro dépendance.   modèle · port/api ·
 application/     Entrée HTTP (REST).                   contrôleurs → appellent les ports API
 infrastructure/  Adaptateurs (BDD, S3, Redis, Rabbit). implémentent les ports SPI
 launcher/        Assemblage + démarrage.               main · *Configuration · migrations SQL · tests fonctionnels
-scripts/         Générateur, outils du template.       GenerateModule.java · verify-generator.sh · SetRepository.java
+hexa, hexa.cmd   Les commandes du projet.              init · module:create · migration:create · dev · test…
+scripts/         Ce que ./hexa appelle.                Hexa.java · GenerateModule.java · SetRepository.java · verify-generator.sh
 compose.dev.yaml Redis, RabbitMQ, RustFS en local.     pour essayer les drivers réels
 ```
 
 Dans chaque module, le code est rangé **par fonctionnalité** (`com.dev.api.<fonctionnalité>.…`), pas par type technique.
 Détails et règles : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Adapter le template à un nouveau projet
+## Après `./hexa init`
 
-1. Pointer vers le dépôt du nouveau projet — une commande, qui met à jour `pom.xml`, ce README et les docs :
-
-   ```bash
-   java scripts/SetRepository.java git@github.com:mon-orga/mon-projet.git
-   ```
-
-2. Renommer `groupId`/`artifactId` dans les 5 `pom.xml` et le package racine `com.dev.api`
-   (garder `ApiApplication` dans le package racine : le scan Spring en dépend).
-3. Remplacer H2 par la vraie base : voir [OUTILS.md › Passer à PostgreSQL](docs/OUTILS.md#9-migrations-sql-flyway).
+1. Remplacer H2 par la vraie base : voir [OUTILS.md › Passer à PostgreSQL](docs/OUTILS.md#9-migrations-sql-flyway).
    `/health` la sondera automatiquement ; les migrations ne changent pas.
-4. Ajouter vos fonctionnalités : `java scripts/GenerateModule.java …` pour un CRUD, sinon
+2. Ajouter vos fonctionnalités : `./hexa module:create …` pour un CRUD, sinon
    [« Ajouter une fonctionnalité »](docs/ARCHITECTURE.md#ajouter-une-fonctionnalité).
-5. Ajouter l'authentification (Spring Security) avant toute mise en ligne.
+3. Ajouter l'authentification (Spring Security) avant toute mise en ligne.

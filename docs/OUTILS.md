@@ -307,7 +307,8 @@ ALTER TABLE "users" ADD COLUMN "phone" VARCHAR(32);
 - **Une migration appliquée ne se modifie jamais** (Flyway détecte le changement de checksum et refuse de
   démarrer) : on en ajoute une nouvelle.
 - SQL portable H2 ⇄ PostgreSQL : H2 tourne en mode PostgreSQL. Identifiants entre guillemets, en minuscules.
-- Le [générateur](GENERATEUR.md) écrit la migration `CREATE TABLE` de chaque module.
+- Le [générateur](GENERATEUR.md) écrit la migration `CREATE TABLE` de chaque module ; pour les autres :
+  `./hexa migration:create add_phone_to_users` crée le fichier vide, correctement horodaté.
 
 **Passer à PostgreSQL** : dans `launcher/pom.xml`, ajouter `org.postgresql:postgresql` (runtime) et
 `org.flywaydb:flyway-database-postgresql` ; dans `application.yaml`, remplacer `spring.datasource.url` (+

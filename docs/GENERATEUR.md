@@ -4,7 +4,7 @@ Une commande crée un module complet, de l'entrée HTTP jusqu'à la table SQL, *
 toutes les règles de l'architecture :
 
 ```bash
-java scripts/GenerateModule.java User firstName:String email:String age:Integer
+./hexa module:create User firstName:String email:String age:Integer
 ./mvnw verify
 ```
 
@@ -16,8 +16,8 @@ C'est tout : `POST/GET/PUT/DELETE /users` fonctionnent, sont documentés dans `/
 ## Syntaxe
 
 ```
-java scripts/GenerateModule.java <Modèle> <champ:Type>... [--plural=<Pluriel>]
-java scripts/GenerateModule.java --remove <Modèle> [--yes]
+./hexa module:create <Modèle> <champ:Type>... [--plural=<Pluriel>]
+./hexa module:remove <Modèle> [--yes]
 ```
 
 | Élément | Règle | Exemple |
@@ -33,7 +33,7 @@ table), il s'arrête sans rien écrire.
 
 ## Ce qui est généré
 
-Pour `java scripts/GenerateModule.java BlogPost title:String` (package `blogpost`, route `/blog-posts`, table `blog_posts`) — 14 fichiers :
+Pour `./hexa module:create BlogPost title:String` (package `blogpost`, route `/blog-posts`, table `blog_posts`) — 14 fichiers :
 
 | Module | Fichier | Rôle |
 | --- | --- | --- |
@@ -68,9 +68,9 @@ Toutes les erreurs sont au format `application/problem+json` (voir [OUTILS.md](O
 ## Relations entre modèles
 
 ```bash
-java scripts/GenerateModule.java User name:String
-java scripts/GenerateModule.java Category label:String
-java scripts/GenerateModule.java Post title:String author:User category:Category
+./hexa module:create User name:String
+./hexa module:create Category label:String
+./hexa module:create Post title:String author:User category:Category
 ```
 
 `author:User` produit un champ **`authorId`** (`UUID`) : un modèle en référence un autre **par son identifiant**,
@@ -98,8 +98,8 @@ méthode `listByAuthor` sur `PostServicePort` + `PostService`, et une méthode d
 ## Supprimer un module
 
 ```bash
-java scripts/GenerateModule.java --remove Post          # liste ce qui sera supprimé et demande confirmation
-java scripts/GenerateModule.java --remove Post --yes    # sans question (CI, scripts)
+./hexa module:remove Post          # liste ce qui sera supprimé et demande confirmation
+./hexa module:remove Post --yes    # sans question (CI, scripts)
 ```
 
 Supprime les packages `com.dev.api.post` des 4 modules (main **et** test, y compris le code ajouté à la main
@@ -142,7 +142,7 @@ Après toute modification de `scripts/GenerateModule.java` (ou des classes commu
 `CrudPersistencePort`, `JpaCrudAdapter`, `InMemoryCrudPersistence`, `FunctionalTest`…) :
 
 ```bash
-./scripts/verify-generator.sh
+./hexa generator:verify
 ```
 
 Sur une copie jetable du projet, il génère des modules couvrant tous les types, les références, un pluriel

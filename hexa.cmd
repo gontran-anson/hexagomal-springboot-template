@@ -1,0 +1,3 @@
+@echo off
+rem Commandes du projet : hexa (liste), hexa init, hexa module:create User email:String...
+cd /d "%~dp0" && java scripts\Hexa.java %*
