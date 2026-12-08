@@ -1,0 +1,96 @@
+# Glossaire
+
+Un mot = un sens, dans le code comme dans les échanges. Ajouter ici chaque terme métier au moment où il entre
+dans le code, avec les synonymes à **éviter**.
+
+## Architecture
+
+**Domaine** :
+Le module `domain`. Le métier pur : modèle, ports, services. Ne dépend que du JDK.
+_Éviter_ : « core », « business layer ».
+
+**Port API** :
+Une interface du domaine **appelée par un adaptateur entrant** (contrôleur, handler de message) pour demander
+quelque chose au domaine. Une par ressource : `UserServicePort`. Vit dans `domain/…/port/api/` (ADR-0006).
+_Éviter_ : « use case », « interface de service ».
+
+**Port SPI** :
+Une interface du domaine **appelée par le domaine** pour joindre l'extérieur (base, fichiers, cache, messages…) :
+`UserPersistencePort`, `ObjectStoragePort`. Vit dans `domain/…/port/spi/`.
+_Éviter_ : « repository » pour l'interface du domaine (réservé au repository Spring Data de l'adaptateur), « gateway ».
+
+**Service** :
+L'implémentation d'un port API, dans `domain/…/service/` : la logique métier (`UserService implements UserServicePort`).
+Java pur, ports SPI reçus par le constructeur.
+
+**Adaptateur** :
+Une classe technique de `infrastructure/…/adapter/` qui **implémente un port SPI** avec une technologie
+(`UserJpaAdapter`, `S3ObjectStorage`, `RedisLock`). Le contrôleur est l'adaptateur **entrant** (module `application`).
+
+**Driver** :
+Le choix de l'adaptateur d'un outil commun, par configuration : `app.storage.driver: s3`, `app.cache.driver: redis`… (ADR-0007).
+
+**Contrôleur** :
+Un adaptateur entrant HTTP pour **une ressource** (`UserController` → `/users`) ; **une méthode par endpoint**,
+nommée verbe + ressource (`createUser`), qui appelle un port API (ADR-0003).
+
+**Fonctionnalité** :
+Un découpage métier (`common`, `order`…) présent comme package `com.dev.api.<fonctionnalité>` dans chaque module.
+_Éviter_ : « module » pour en parler — « module » désigne les **modules Maven** (`domain`, `application`…).
+
+**Exception métier** :
+Une erreur exprimée par le domaine (`NotFoundException`, `ConflictException`, `BusinessRuleException`), sans
+notion HTTP. Traduite en statut par `ApiExceptionHandler` (ADR-0004).
+_Éviter_ : lever `ResponseStatusException` ou toute exception Spring depuis le domaine.
+
+**Référence** :
+Un champ qui désigne un autre modèle par son identifiant (`authorId` → `User`). Jamais un objet imbriqué.
+Côté SQL : une clé étrangère. Référence inconnue → 422 ; suppression d'un modèle encore référencé → 409.
+
+**Migration** :
+Un fichier SQL `V<horodatage>__<description>.sql` appliqué par Flyway. Seule source du schéma (ADR-0005).
+Une migration appliquée ne se modifie jamais.
+
+**Module généré** :
+Une fonctionnalité CRUD créée par `scripts/GenerateModule.java`. Après génération, c'est du code ordinaire :
+on le modifie, on ne le régénère pas.
+
+## Module `common`
+
+**Ping** :
+Preuve que le processus répond (*liveness*). Ne vérifie aucune dépendance.
+
+**Health** (santé) :
+Preuve que le service peut **servir** (*readiness*) : toutes les dépendances obligatoires répondent.
+`UP` → 200, `DOWN` → 503.
+
+**Sonde** (`HealthProbePort`) :
+La vérification d'**une** dépendance obligatoire. Une sonde ne réessaie pas : elle constate. Chaque driver
+actif (Redis, RabbitMQ, S3) enregistre la sienne.
+Une dépendance optionnelle n'a pas de sonde : sa panne dégrade l'appel concerné, pas tout le service.
+
+**Uptime** :
+Temps écoulé depuis le démarrage de la JVM.
+
+**Page** / **PageQuery** :
+Une page de résultats / sa demande (numéro à partir de 0, taille 1–100). Types du domaine, indépendants de Spring Data.
+
+**Objet** / **clé** (`ObjectStoragePort`) :
+Un fichier stocké (disque ou bucket S3), désigné par une clé relative `dossier/sous-dossier/nom.ext`.
+_Éviter_ : « path » (ce n'est pas forcément un chemin disque), « blob ».
+
+**Fichier envoyé** (`UploadedFile`) :
+Un fichier reçu d'un client sur `POST /files`, vérifié par une `UploadPolicy` (type, taille, signature) puis
+stocké sous `<dossier>/<uuid>.<ext>`. Le nom d'origine n'est jamais utilisé.
+_Éviter_ : « pièce jointe », « média » (réservés à un usage métier futur).
+
+**Cache** (`CachePort`) :
+Mémoire de valeurs recalculables, à deux niveaux (L1 par instance, L2 Redis partagé). **TTL** : durée de
+fraîcheur ; **grâce** : durée pendant laquelle une valeur périmée peut encore être servie si le recalcul échoue.
+
+**Verrou** (`LockPort`) :
+Exclusion mutuelle autour d'un travail, avec un **bail** (durée après laquelle il expire tout seul).
+
+**Message** / **sujet** :
+Un événement JSON publié sur un sujet (`order.placed`) via `MessagePublisherPort`, reçu par les
+`MessageHandler` abonnés (motifs `*` / `#`). **DLQ** : la file des messages qu'un handler a rejetés.

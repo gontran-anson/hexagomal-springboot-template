@@ -1,0 +1,38 @@
+# API — template Spring Boot hexagonal
+
+Lire avant de coder : `docs/ARCHITECTURE.md` (règles + « Ajouter une fonctionnalité »), `docs/OUTILS.md`
+(erreurs, pagination, CRUD, fichiers), `docs/GENERATEUR.md`, `docs/TESTS.md`, `CONTEXT.md` (glossaire),
+`docs/adr/` (font foi).
+
+## Règles impératives
+
+- Nouveau modèle avec CRUD → `java scripts/GenerateModule.java <Modèle> <champ:Type>...` d'abord (référence :
+  `author:User`), puis modifier le code généré. Ne pas écrire un CRUD à la main. Retirer : `--remove <Modèle>`.
+- Après toute modification du générateur ou des classes communes qu'il utilise : `./scripts/verify-generator.sh`.
+- `domain/pom.xml` n'a **aucune** dépendance compile. Jamais Spring, JPA, Jackson ni Lombok dans le domaine.
+- Port API = ce que le contrôleur appelle : une interface par ressource `domain/…/<feature>/port/api/<Res>ServicePort`,
+  implémentée par `domain/…/<feature>/service/<Res>Service` (`final`, ports SPI par constructeur). Déclarée en
+  `@Bean` (typé par le port API) dans `launcher/…/<feature>/<Feature>Configuration` (ADR-0006).
+- Port SPI = ce que le domaine appelle dehors : interface dans `domain/…/<feature>/port/spi/` (persistance : étendre
+  `CrudPersistencePort`), implémentée par un adaptateur dans `infrastructure/…/<feature>/adapter/` (persistance :
+  étendre `JpaCrudAdapter`, entité qui étend `AuditableEntity`).
+- Fichiers, cache, verrous, messages, transactions : injecter `ObjectStoragePort`, `FileServicePort`, `CachePort`,
+  `LockPort`, `MessagePublisherPort`, `TransactionPort` (handlers : `@Bean MessageHandler`). Ne pas utiliser S3Client, RedisTemplate ni
+  RabbitTemplate hors de `common/adapter` ; technologie choisie par `app.<outil>.driver` (ADR-0007, docs/OUTILS.md).
+- Un contrôleur par ressource, une méthode par endpoint nommée verbe + ressource (`createUser` = operationId, unique) ;
+  DTO aux noms uniques dans toute l'API (ADR-0003). Chaque méthode appelle un port API, jamais un service, un port SPI ni un
+  adaptateur. Listes : `PageQuery` en entrée, `PageResponse` en sortie.
+- La Javadoc des contrôleurs et DTO **est** la doc d'API (`/docs`, Scalar ; ADR-0008, docs/API-DOC.md) : chaque
+  méthode a 1re phrase (titre), `@param`, `@return`, et pour chaque erreur métier possible `throws X` dans la
+  signature + `@throws X <quand>` ; chaque champ et paramètre a son `@param` avec un exemple réaliste
+  (`Ex. {@code …}`, `<code>{…}</code>` pour du JSON) ; `@response`/`@header` si besoin. Javadoc publique : notes
+  internes en `//`. Pas de `{@link}` ni d'annotation OpenAPI (`@Operation`, `@Schema`) dans `application`.
+- Erreurs : lever `NotFoundException` / `ConflictException` / `BusinessRuleException` depuis le domaine ;
+  jamais de try/catch ni de `ResponseEntity` d'erreur dans un contrôleur (ADR-0004, `ApiExceptionHandler`).
+- L'entité JPA ne sort jamais d'`infrastructure`. Colonnes nommées explicitement (`@Column(name = …)`).
+- Tout changement de schéma = une **nouvelle** migration `launcher/src/main/resources/db/migration/V<yyyyMMddHHmmss>__x.sql`
+  (ADR-0005). Ne jamais modifier une migration existante ni repasser `ddl-auto` à autre chose que `validate`.
+- Une référence entre modèles = un `UUID xxxId` + clé étrangère, jamais un objet ou un `@ManyToOne` entre fonctionnalités.
+- Toute nouvelle méthode de service a son test unitaire (fakes : `InMemoryCrudPersistence`, `InMemoryObjectStorage`, pas de mocks) ;
+  tout nouvel endpoint son test fonctionnel (`extends FunctionalTest`).
+- `./mvnw verify` doit passer (inclut `ArchitectureTest`). Si une règle ArchUnit casse, corriger le code, pas la règle.

@@ -1,0 +1,87 @@
+spring:
+  application:
+    name: api
+  datasource:
+    # H2 en mémoire, en mode PostgreSQL : les migrations écrites ici passent telles quelles sur PostgreSQL.
+    # Vraie base : remplacer l'URL (+ username/password) et ajouter le driver dans launcher/pom.xml.
+    url: jdbc:h2:mem:api;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+  flyway:
+    # Le schéma est défini UNIQUEMENT par les migrations (db/migration/V*.sql), jamais par Hibernate.
+    locations: classpath:db/migration
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Hibernate vérifie au démarrage que les entités correspondent au schéma : un écart = démarrage refusé.
+      ddl-auto: validate
+    properties:
+      # Un champ nommé `order`, `user`, `value`… ne casse pas le SQL : Hibernate cite les mots réservés.
+      hibernate.auto_quote_keyword: true
+  h2:
+    # Console SQL sur /h2-console — dev uniquement : à désactiver en production.
+    console:
+      enabled: true
+  servlet:
+    multipart:
+      # Au-delà → 413. Borne aussi la mémoire/le disque qu'un seul appel peut consommer.
+      max-file-size: 10MB
+      max-request-size: 10MB
+
+  # Redis et RabbitMQ ne sont contactés que si un driver les utilise (voir app.* plus bas).
+  data:
+    redis:
+      host: localhost
+      port: 6379
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+
+# Documentation de l'API. La spec est générée depuis les contrôleurs ET leur Javadoc (docs/API-DOC.md).
+springdoc:
+  api-docs:
+    path: /v3/api-docs        # la spec OpenAPI brute (JSON) — pour générer des clients, importer dans Postman…
+  packages-to-scan: com.dev.api          # nos contrôleurs seulement (pas ceux de Scalar)
+  override-with-generic-response: false  # les erreurs de chaque opération viennent de son « throws » (OpenApiConfiguration)
+  default-produces-media-type: application/json
+  writer-with-default-pretty-printer: true
+scalar:
+  enabled: true               # page interactive : http://localhost:8080/docs
+  path: /docs
+  url: /v3/api-docs
+  show-operation-id: true     # affiche l'operationId (= nom de la méthode du contrôleur)
+  page-title: API — documentation
+  default-open-first-tag: true
+  expand-all-responses: false
+  order-required-properties-first: true
+  # Page interne : ni barre « Developer Tools » / « Deploy API », ni assistant IA, ni télémétrie vers scalar.com.
+  show-developer-tools: never
+  agent:
+    disabled: true
+  telemetry: false
+
+# Chaque outil a un « driver » : on change de technologie ici, sans toucher au code (docs/OUTILS.md).
+app:
+  version: "@project.version@"  # remplacé par Maven à la compilation (affiché dans la doc d'API)
+  api-doc:
+    title: API                  # titre de la page /docs
+  storage:
+    driver: local            # local | s3 (S3, MinIO, RustFS, R2… tout ce qui parle S3)
+    local:
+      root: ./storage        # dossier racine du driver local
+    s3:
+      endpoint:              # vide = AWS ; sinon ex. http://localhost:9000 (RustFS/MinIO)
+      region: us-east-1
+      bucket: api
+      access-key:            # vide = chaîne d'identifiants AWS par défaut (variables d'env, rôle IAM…)
+      secret-key:
+      path-style: true       # true pour RustFS/MinIO, false pour AWS
+      create-bucket: false   # crée le bucket au démarrage s'il manque (dev)
+  cache:
+    driver: memory           # memory (L1 seul) | redis (L1 + L2 partagé + bus d'invalidation)
+    l1-max-size: 10000       # entrées gardées en mémoire par instance
+  lock:
+    driver: memory           # memory (une instance) | redis (verrou partagé entre instances)
+  messaging:
+    driver: memory           # memory (synchrone, même processus) | rabbitmq
+    exchange: events         # exchange topic partagé par les services

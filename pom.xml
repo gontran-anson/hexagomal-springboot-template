@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project child.project.url.inherit.append.path="false" xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>org.springframework.boot</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>4.2.0</version>
+		<relativePath/>
+	</parent>
+
+	<groupId>com.dev</groupId>
+	<artifactId>api</artifactId>
+	<version>0.0.1-SNAPSHOT</version>
+	<packaging>pom</packaging>
+	<name>api</name>
+	<description>Template Spring Boot — architecture hexagonale</description>
+
+	<!--
+		Dépôt du projet : source unique de l'URL (README, doc…). Pour la changer partout :
+		java scripts/SetRepository.java <nouvelle URL git>
+		Sans ces balises, le projet hériterait de l'URL de Spring Boot (le parent).
+	-->
+	<url>https://github.com/gontran-anson/hexagomal-springboot-template</url>
+	<scm child.scm.connection.inherit.append.path="false" child.scm.developerConnection.inherit.append.path="false"
+		 child.scm.url.inherit.append.path="false">
+		<connection>scm:git:git@github.com:gontran-anson/hexagomal-springboot-template.git</connection>
+		<developerConnection>scm:git:git@github.com:gontran-anson/hexagomal-springboot-template.git</developerConnection>
+		<url>https://github.com/gontran-anson/hexagomal-springboot-template</url>
+	</scm>
+
+	<!-- L'ordre n'est pas décoratif : chaque module ne voit que ceux listés avant lui. -->
+	<modules>
+		<module>domain</module>
+		<module>application</module>
+		<module>infrastructure</module>
+		<module>launcher</module>
+	</modules>
+
+	<properties>
+		<java.version>17</java.version>
+		<archunit.version>1.5.1</archunit.version>
+		<springdoc.version>3.2.1</springdoc.version>
+		<therapi.version>0.16.0</therapi.version>
+		<scalar.version>0.12.4</scalar.version>
+		<awssdk.version>2.60.1</awssdk.version>
+	</properties>
+
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>software.amazon.awssdk</groupId>
+				<artifactId>bom</artifactId>
+				<version>${awssdk.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>com.dev</groupId>
+				<artifactId>domain</artifactId>
+				<version>${project.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.dev</groupId>
+				<artifactId>application</artifactId>
+				<version>${project.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.dev</groupId>
+				<artifactId>infrastructure</artifactId>
+				<version>${project.version}</version>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+</project>

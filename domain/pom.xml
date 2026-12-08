@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>com.dev</groupId>
+		<artifactId>api</artifactId>
+		<version>0.0.1-SNAPSHOT</version>
+	</parent>
+
+	<artifactId>domain</artifactId>
+	<name>domain</name>
+	<description>Le cœur : modèle, cas d'usage, ports. Java pur — AUCUNE dépendance de compilation.</description>
+
+	<!--
+		⚠️ Ne jamais ajouter de dépendance en scope compile ici (ni Spring, ni JPA, ni Jackson, ni Lombok).
+		C'est ce vide qui garantit que le domaine ne connaît aucun framework.
+		ArchitectureTest (launcher) le vérifie aussi au niveau des packages.
+	-->
+	<dependencies>
+		<dependency>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.assertj</groupId>
+			<artifactId>assertj-core</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+</project>
