@@ -1,0 +1,30 @@
+description: E-mails (MailPort) : en mémoire (journal, tests) ou SMTP ; Mailpit pour le développement.
+next: Driver : app.mail.driver (memory | smtp). Injecter MailPort. Doc : docs/OUTILS.md, §10.
+@@ infrastructure/pom.xml dependencies
+		<!-- E-mails (app.mail.driver = smtp) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-mail</artifactId>
+		</dependency>
+@@ launcher/src/main/resources/application.yaml spring
+  # Serveur SMTP, utilisé seulement si app.mail.driver = smtp. Dev : Mailpit (compose.dev.yaml), http://localhost:8025
+  mail:
+    host: localhost
+    port: 1025
+    username:
+    password:
+    properties:
+      mail.smtp.auth: false
+      mail.smtp.starttls.enable: false
+@@ launcher/src/main/resources/application.yaml app
+  mail:
+    driver: memory           # memory (rien ne part : e-mails dans le journal) | smtp (spring.mail.*)
+    from: noreply@{{artifact}}.local
+@@ launcher/src/test/resources/config/application.yaml app
+  mail:
+    driver: memory
+@@ compose.dev.yaml services
+  mailpit:
+    image: axllent/mailpit:v1.27            # capte tous les e-mails envoyés en SMTP : http://localhost:8025
+    ports: ["1025:1025", "8025:8025"]
+    # API : APP_MAIL_DRIVER=smtp

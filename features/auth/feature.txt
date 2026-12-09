@@ -1,0 +1,75 @@
+description: Socle de l'authentification : comptes, profils, rôles, sécurité HTTP. Installé par auth-local ou auth-keycloak.
+hidden: true
+requires: cache
+@@ application/pom.xml dependencies
+		<!-- Sécurité : filtre de jeton, @PreAuthorize -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-security</artifactId>
+		</dependency>
+@@ application/src/main/java/com/dev/api/common/controller/ApiExceptionHandler.java handlers
+    /** Droit manquant ({@code @PreAuthorize}) → 403. */
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    ProblemDetail accessDenied(org.springframework.security.access.AccessDeniedException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, "access denied");
+    }
+
+@@ launcher/src/main/resources/application.yaml spring
+  autoconfigure:
+    # Pas d'utilisateur Spring par défaut (mot de passe généré) : les comptes sont ceux de l'outil auth.
+    exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+@@ launcher/src/main/resources/application.yaml app
+  auth:
+    # Accessibles sans jeton (motifs de chemin). Tout le reste demande un compte connecté ; droits fins : @PreAuthorize.
+    public-paths:
+      - /ping
+      - /health
+      - /uptime
+      - /docs/**
+      - /v3/api-docs/**
+      - /h2-console/**
+      # hexa:anchor public-paths
+    default-profiles: user   # profils d'un compte inscrit ou créé à sa 1re connexion (Keycloak)
+    admin:
+      email: admin@example.com   # compte administrateur (profil admin) créé au démarrage s'il manque
+    cookie:
+      enabled: false         # true : jetons en cookies HttpOnly (navigateur) + protection CSRF
+      access-name: access_token
+      refresh-name: refresh_token
+      secure: true           # cookies envoyés en HTTPS seulement (false en développement HTTP)
+      same-site: Strict
+    cors:
+      allowed-origins: []    # origines du front autorisées, ex. [http://localhost:5173]
+    # hexa:anchor auth-settings
+@@ launcher/src/test/resources/config/application.yaml app
+  auth:
+    admin:
+      email: admin@test.local
+    # hexa:anchor auth-settings
+@@ launcher/src/test/java/com/dev/api/FunctionalTest.java members
+    /** Jeton de {@link #request} : l'administrateur ({@code TestAuthentication.adminToken}), sauf après {@link #as}. */
+    private boolean asAdmin = true;
+    private String token;
+
+    /** Les requêtes suivantes de ce test partent avec ce jeton ; {@code null} : sans jeton (anonyme). */
+    public FunctionalTest as(String token) {
+        this.asAdmin = false;
+        this.token = token;
+        return this;
+    }
+
+    public FunctionalTest anonymous() {
+        return as(null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationContext context;
+
+    public <T> T bean(Class<T> type) {
+        return context.getBean(type);
+    }
+
+@@ launcher/src/test/java/com/dev/api/FunctionalTest.java request
+        String bearer = asAdmin ? com.dev.api.auth.TestAuthentication.adminToken(this) : token;
+        if (bearer != null) request.header("Authorization", "Bearer " + bearer);

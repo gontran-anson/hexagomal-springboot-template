@@ -16,7 +16,7 @@ C'est tout : `POST/GET/PUT/DELETE /users` fonctionnent, sont documentés dans `/
 ## Syntaxe
 
 ```
-./hexa module:create <Modèle> <champ:Type>... [--plural=<Pluriel>]
+./hexa module:create <Modèle> <champ:Type>... [--plural=<Pluriel>] [--access=roles|authenticated|public]
 ./hexa module:remove <Modèle> [--yes]
 ```
 
@@ -27,6 +27,7 @@ C'est tout : `POST/GET/PUT/DELETE /users` fonctionnent, sont documentés dans `/
 | `<Type>` | `String` `Integer` `Long` `Double` `Boolean` `BigDecimal` `LocalDate` `Instant` `UUID` | `age:Integer` |
 | `<Type>` = un modèle | **Référence** vers un module déjà généré (voir [Relations](#relations-entre-modèles)) | `author:User` |
 | `--plural` | Pluriel irrégulier (par défaut : règles anglaises simples, `Category` → `Categories`) | `--plural=People` |
+| `--access` | Avec l'outil d'authentification seulement : qui peut appeler le module. `roles` (défaut) : `@PreAuthorize` par action et rôles `post:read…delete` créés par la migration, donnés au profil `admin` ; `authenticated` : tout compte connecté ; `public` : sans jeton. Sans l'option, la question est posée ([AUTH.md](AUTH.md)) | `--access=public` |
 
 **Il n'écrase jamais rien** : si un seul des fichiers à créer existe déjà (ou si une migration crée déjà la
 table), il s'arrête sans rien écrire.

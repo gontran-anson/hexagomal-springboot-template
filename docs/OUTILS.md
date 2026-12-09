@@ -6,7 +6,7 @@ technologie derrière), choisis par une propriété `app.<outil>.driver`. Votre 
 on change de technologie. → [ADR-0007](adr/0007-outils-a-drivers.md)
 
 **Le socle reste léger** : erreurs, pagination, CRUD, transactions, migrations, doc d'API et santé sont toujours là.
-Le stockage, le cache, les verrous et les messages **ne sont pas installés** : chacun s'ajoute (et se retire) par
+Le stockage, le cache, les verrous, les messages, les e-mails et l'authentification **ne sont pas installés** : chacun s'ajoute (et se retire) par
 une commande, avec son code, ses dépendances Maven, sa configuration et son service Docker de dev.
 → [ADR-0010](adr/0010-outils-optionnels-et-bases-interchangeables.md)
 
@@ -28,6 +28,8 @@ une commande, avec son code, ses dépendances Maven, sa configuration et son ser
 | [Verrous](#7-verrous--lockport) | `port/spi/LockPort` | `memory`, `redis` | `app.lock.driver` | `feature:add lock` |
 | [Messages](#8-messages--messagepublisherport-et-messagehandler) | `port/spi/MessagePublisherPort`, `port/api/MessageHandler` | `memory`, `rabbitmq` | `app.messaging.driver` | `feature:add messaging` |
 | [Migrations](#9-migrations-sql-flyway) | — | Flyway (`db/migration/*.sql`) | — | socle |
+| [E-mails](#10-e-mails--mailport) | `port/spi/MailPort` | `memory` (journal), `smtp` | `app.mail.driver` | `feature:add mail` |
+| [Authentification](AUTH.md) | `AuthenticationServicePort`, `AccountServicePort`… | `auth-local` (jetons de l'API) ou `auth-keycloak` | `app.auth.*` | `feature:add auth-local` |
 | [Doc d'API](API-DOC.md) | — | springdoc + Scalar, nourris par la Javadoc | `springdoc.*`, `scalar.*` | socle |
 | Santé | `port/spi/HealthProbePort` | une sonde par driver actif | — | socle |
 
@@ -366,3 +368,22 @@ Les tests fonctionnels, eux, tournent toujours sur H2 en mémoire (`src/test/res
 ⚠️ Changer de base ne **migre pas les données** : c'est un changement de configuration, fait tôt dans un projet
 (ou avec un vrai outil de migration de données). Une requête SQL native écrite pour une base peut ne pas passer
 sur une autre.
+
+## 10. E-mails : `MailPort`
+
+> Outil optionnel : `./hexa feature:add mail` (ajouté aussi par `auth-local`).
+
+```java
+mail.send(new Mail("alice@example.com", "Votre commande est partie", "Bonjour…"));
+```
+
+| Driver | Comportement |
+| --- | --- |
+| `memory` (défaut) | Rien ne part : l'e-mail est écrit dans le journal (liens compris) et gardé par `InMemoryMailbox` (les tests le relisent avec `lastTo(email)`). |
+| `smtp` | Envoi par `spring.mail.*`, expéditeur `app.mail.from`. En dev : Mailpit (`compose.dev.yaml`), boîte sur http://localhost:8025. |
+
+L'envoi est synchrone : une erreur SMTP remonte à l'appelant (500).
+
+## 11. Authentification et droits
+
+> Outil optionnel : `./hexa feature:add auth-local` ou `auth-keycloak`. Tout est dans [AUTH.md](AUTH.md).

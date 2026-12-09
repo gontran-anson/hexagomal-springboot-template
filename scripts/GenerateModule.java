@@ -26,6 +26,7 @@ import java.util.stream.Stream;
  *   java scripts/GenerateModule.java User firstName:String email:String age:Integer
  *   java scripts/GenerateModule.java Post title:String author:User          (author:User = référence vers User)
  *   java scripts/GenerateModule.java Person name:String --plural=People
+ *   java scripts/GenerateModule.java Post title:String --access=public     (outil auth : roles | authenticated | public)
  *   java scripts/GenerateModule.java --remove Post [--yes]
  *
  * Types : String Integer Long Double Boolean BigDecimal LocalDate Instant UUID, ou le nom d'un modèle déjà généré.
@@ -71,7 +72,7 @@ public class GenerateModule {
     }
 
     static final String USAGE = """
-            Usage : java scripts/GenerateModule.java <Modèle> <champ:Type>... [--plural=<Pluriel>]
+            Usage : java scripts/GenerateModule.java <Modèle> <champ:Type>... [--plural=<Pluriel>] [--access=roles|authenticated|public]
                     java scripts/GenerateModule.java --remove <Modèle> [--yes]
               ex.   java scripts/GenerateModule.java User firstName:String email:String age:Integer
                     java scripts/GenerateModule.java Post title:String author:User
@@ -79,10 +80,11 @@ public class GenerateModule {
 
     public static void main(String[] args) throws IOException {
         List<String> positional = new ArrayList<>();
-        String plural = null;
+        String plural = null, access = null;
         boolean remove = false, yes = false;
         for (String arg : args) {
             if (arg.startsWith("--plural=")) plural = arg.substring("--plural=".length());
+            else if (arg.startsWith("--access=")) access = arg.substring("--access=".length());
             else if (arg.equals("--remove")) remove = true;
             else if (arg.equals("--yes")) yes = true;
             else if (arg.startsWith("--")) fail("Option inconnue « " + arg + " ».\n" + USAGE);
@@ -137,7 +139,38 @@ public class GenerateModule {
             fields.add(field);
         }
 
-        new GenerateModule(root, base, model, plural != null ? plural : plural(model), fields).run();
+        new GenerateModule(root, base, model, plural != null ? plural : plural(model), fields, access(root, model, access)).run();
+    }
+
+    /**
+     * Outil auth installé : qui peut appeler le module. {@code roles} (défaut) : un rôle par action
+     * ({@code post:read|create|update|delete}), donnés au profil admin ; {@code authenticated} : tout compte connecté ;
+     * {@code public} : sans jeton. Sans l'outil auth : {@code null}.
+     */
+    static String access(Path root, String model, String option) throws IOException {
+        boolean auth = Files.readString(root.resolve("application/pom.xml")).contains("hexa:begin auth");
+        if (!auth) {
+            if (option != null) fail("--access demande l'outil d'authentification (./hexa feature:add auth-local | auth-keycloak).");
+            return null;
+        }
+        if (option == null && System.console() != null) {
+            String answer = System.console().readLine("""
+                    Accès au module %s :
+                      1) par rôle (%s:read, :create, :update, :delete ; donnés au profil admin)  [défaut]
+                      2) tout compte connecté
+                      3) public (sans jeton)
+                    Choix [1] : """.formatted(model, separated(model, "-")));
+            option = switch (answer == null ? "" : answer.trim()) {
+                case "2" -> "authenticated";
+                case "3" -> "public";
+                default -> "roles";
+            };
+        }
+        if (option == null) option = "roles";
+        if (!List.of("roles", "authenticated", "public").contains(option)) {
+            fail("--access=" + option + " : roles, authenticated ou public.");
+        }
+        return option;
     }
 
     // ------------------------------------------------------------------------------------------------
@@ -149,8 +182,11 @@ public class GenerateModule {
     private final List<Field> refFields;
     private final List<String> refModels;
     private final Map<String, String> vars = new HashMap<>();
+    /** {@code roles} | {@code authenticated} | {@code public}, ou {@code null} sans l'outil auth. */
+    private final String access;
 
-    GenerateModule(Path root, String basePackage, String model, String plural, List<Field> fields) {
+    GenerateModule(Path root, String basePackage, String model, String plural, List<Field> fields, String access) {
+        this.access = access;
         this.root = root;
         this.basePackage = basePackage;
         this.model = model;
@@ -192,6 +228,13 @@ public class GenerateModule {
         vars.put("refChecks", join(refFields, f -> "        if (!" + persistence(f.ref()) + ".existsById(command." + f.name() + "())) {\n"
                 + "            throw new BusinessRuleException(\"" + f.ref() + " \" + command." + f.name() + "() + \" does not exist\");\n"
                 + "        }\n", ""));
+        // --- Accès (outil auth) ----------------------------------------------------------------------
+        String role = separated(model, "-");
+        for (String action : List.of("read", "create", "update", "delete")) {
+            String key = "pre" + Character.toUpperCase(action.charAt(0)) + action.substring(1);
+            vars.put(key, "roles".equals(access) ? "@PreAuthorize(\"hasAuthority('" + role + ":" + action + "')\")\n    " : "");
+        }
+        vars.put("role", role);
         vars.put("bodyArgs", refFields.isEmpty() ? "" : ".formatted(" + join(refFields, f -> f.ref() + "CrudTest.createOne(api)", ", ") + ")");
     }
 
@@ -236,6 +279,7 @@ public class GenerateModule {
             Files.writeString(file.getKey(), file.getValue());
             System.out.println("  + " + root.relativize(file.getKey()));
         }
+        if ("public".equals(access)) addPublicPaths();
 
         String path = "/" + vars.get("path");
         System.out.println("""
@@ -249,6 +293,14 @@ public class GenerateModule {
 
                 Ensuite : ./hexa test   (puis ajoutez vos règles métier dans %sService.java)"""
                 .formatted(M, files.size(), M, path, path, path, path, path, M));
+        if (access != null) {
+            System.out.println("Accès : " + switch (access) {
+                case "roles" -> "rôles " + vars.get("role") + ":read|create|update|delete, donnés au profil admin "
+                        + "(autres profils : PUT /profiles/{code}).";
+                case "authenticated" -> "tout compte connecté.";
+                default -> "public (app.auth.public-paths).";
+            });
+        }
     }
 
     // ------------------------------------------------------------------------------------------------
@@ -584,6 +636,19 @@ public class GenerateModule {
             sql.append("CREATE INDEX \"idx_").append(table).append("_").append(f.column()).append("\" ON \"")
                     .append(table).append("\" (\"").append(f.column()).append("\");\n");
         }
+        if ("roles".equals(access)) {
+            String role = vars.get("role");
+            sql.append("\n-- Accès par rôle (outil auth) : donnés au profil admin ; aux autres profils par l'API (PUT /profiles/{code}).\n");
+            Map<String, String> actions = new LinkedHashMap<>();
+            actions.put("read", "Lire les " + vars.get("Ms"));
+            actions.put("create", "Créer des " + vars.get("Ms"));
+            actions.put("update", "Modifier les " + vars.get("Ms"));
+            actions.put("delete", "Supprimer des " + vars.get("Ms"));
+            actions.forEach((action, text) -> sql.append("INSERT INTO \"roles\" (\"code\", \"description\") VALUES ('")
+                    .append(role).append(':').append(action).append("', '").append(text).append("');\n"));
+            actions.keySet().forEach(action -> sql.append("INSERT INTO \"profile_roles\" (\"profile_code\", \"role_code\") VALUES ('admin', '")
+                    .append(role).append(':').append(action).append("');\n"));
+        }
         return sql.toString();
     }
 
@@ -651,6 +716,7 @@ public class GenerateModule {
                 "org.springframework.web.bind.annotation.ResponseStatus", "org.springframework.web.bind.annotation.RestController",
                 "java.net.URI", "java.util.UUID"));
         if (refs) extra.add("{{BASE}}.common.exception.BusinessRuleException");
+        if ("roles".equals(access)) extra.add("org.springframework.security.access.prepost.PreAuthorize");
         return render("""
                 package {{BASE}}.{{pkg}}.controller;
 
@@ -683,7 +749,7 @@ public class GenerateModule {
                      */
                     @PostMapping
                     @ResponseStatus(HttpStatus.CREATED)
-                    public ResponseEntity<{{M}}Response> create{{M}}(@Valid @RequestBody {{M}}Request request){{refSigCreate}} {
+                    {{preCreate}}public ResponseEntity<{{M}}Response> create{{M}}(@Valid @RequestBody {{M}}Request request){{refSigCreate}} {
                         {{M}} created = {{ms}}.create(request.toCommand());
                         return ResponseEntity.created(URI.create("/{{path}}/" + created.id())).body({{M}}Response.from(created));
                     }
@@ -698,7 +764,7 @@ public class GenerateModule {
                      * @return la page demandée
                      */
                     @GetMapping
-                    public PageResponse<{{M}}Response> list{{Ms}}(@RequestParam(defaultValue = "0") int page,
+                    {{preRead}}public PageResponse<{{M}}Response> list{{Ms}}(@RequestParam(defaultValue = "0") int page,
                                                                 @RequestParam(defaultValue = "20") int size) {
                         return PageResponse.from({{ms}}.list(PageQuery.of(page, size)), {{M}}Response::from);
                     }
@@ -711,7 +777,7 @@ public class GenerateModule {
                      * @throws NotFoundException aucun {{M}} avec cet identifiant
                      */
                     @GetMapping("/{id}")
-                    public {{M}}Response get{{M}}(@PathVariable UUID id) throws NotFoundException {
+                    {{preRead}}public {{M}}Response get{{M}}(@PathVariable UUID id) throws NotFoundException {
                         return {{M}}Response.from({{ms}}.get(id));
                     }
 
@@ -726,7 +792,7 @@ public class GenerateModule {
                      * @throws NotFoundException aucun {{M}} avec cet identifiant{{refDoc}}
                      */
                     @PutMapping("/{id}")
-                    public {{M}}Response update{{M}}(@PathVariable UUID id, @Valid @RequestBody {{M}}Request request)
+                    {{preUpdate}}public {{M}}Response update{{M}}(@PathVariable UUID id, @Valid @RequestBody {{M}}Request request)
                             throws NotFoundException{{refSig}} {
                         return {{M}}Response.from({{ms}}.update(id, request.toCommand()));
                     }
@@ -743,7 +809,7 @@ public class GenerateModule {
                      */
                     @DeleteMapping("/{id}")
                     @ResponseStatus(HttpStatus.NO_CONTENT)
-                    public void delete{{M}}(@PathVariable UUID id) throws NotFoundException {
+                    {{preDelete}}public void delete{{M}}(@PathVariable UUID id) throws NotFoundException {
                         {{ms}}.delete(id);
                     }
                 }
@@ -804,6 +870,7 @@ public class GenerateModule {
                 "tools.jackson.databind.JsonNode", "java.util.List", "java.util.UUID",
                 "org.springframework.beans.factory.annotation.Autowired", "org.springframework.jdbc.core.JdbcTemplate"));
         for (String r : refModels) extra.add("{{BASE}}." + r.toLowerCase() + "." + r + "CrudTest");
+        if ("roles".equals(access)) extra.add("{{BASE}}.auth.TestAuthentication");
 
         return render("""
                 package {{BASE}}.{{pkg}};
@@ -884,9 +951,56 @@ public class GenerateModule {
                         assertThat(get(PATH + "/00000000-0000-0000-0000-000000000000").status()).isEqualTo(404);
                         assertThat(send("DELETE", PATH + "/00000000-0000-0000-0000-000000000000", null).status()).isEqualTo(404);
                     }
-                """ + refTests + """
+                """ + refTests + accessTests() + """
                 }
                 """, imports(false, extra.toArray(String[]::new)));
+    }
+
+    /** Outil auth : qui passe (anonyme, compte sans le rôle). */
+    String accessTests() {
+        if (access == null) return "";
+        return switch (access) {
+            case "roles" -> """
+
+                    @Test
+                    void access_needs_a_token_and_the_role() throws Exception {
+                        assertThat(anonymous().get(PATH).status()).isEqualTo(401);
+
+                        as(TestAuthentication.userToken(this, "{{pkg}}-" + UUID.randomUUID() + "@example.com"));
+                        assertThat(get(PATH).status()).as("{{role}}:read missing").isEqualTo(403);
+                    }
+                """;
+            case "authenticated" -> """
+
+                    @Test
+                    void access_needs_a_token() throws Exception {
+                        assertThat(anonymous().get(PATH).status()).isEqualTo(401);
+                    }
+                """;
+            default -> """
+
+                    @Test
+                    void access_is_public() throws Exception {
+                        assertThat(anonymous().get(PATH).status()).isEqualTo(200);
+                    }
+                """;
+        };
+    }
+
+    static final String CONFIG = "launcher/src/main/resources/application.yaml";
+
+    /** Module public : ses chemins dans app.auth.public-paths, entre repères (retirés avec le module). */
+    void addPublicPaths() throws IOException {
+        Path config = root.resolve(CONFIG);
+        String text = Files.readString(config);
+        Matcher anchor = Pattern.compile("(?m)^([ \\t]*)# hexa:anchor public-paths$").matcher(text);
+        if (!anchor.find()) fail(CONFIG + " : repère « hexa:anchor public-paths » introuvable (outil auth).");
+        String indent = anchor.group(1);
+        String block = indent + "# hexa:begin module-" + vars.get("pkg") + "\n"
+                + indent + "- /" + vars.get("path") + "\n" + indent + "- /" + vars.get("path") + "/**\n"
+                + indent + "# hexa:end module-" + vars.get("pkg") + "\n";
+        Files.writeString(config, text.substring(0, anchor.start()) + block + text.substring(anchor.start()));
+        System.out.println("  ~ " + CONFIG + "  (app.auth.public-paths)");
     }
 
     // ------------------------------------------------------------------------------------------------
@@ -952,6 +1066,12 @@ public class GenerateModule {
             }
         }
         for (Path m : migrations) Files.delete(m);
+        Path config = root.resolve(CONFIG);
+        if (Files.exists(config)) {
+            String text = Files.readString(config);
+            String cleaned = text.replaceAll("(?m)^[ \\t]*# hexa:begin module-" + pkg + "\\R(?s:.*?)^[ \\t]*# hexa:end module-" + pkg + "\\R", "");
+            if (!cleaned.equals(text)) Files.writeString(config, cleaned);
+        }
         System.out.println("Module " + model + " supprimé. Ensuite : ./hexa test");
     }
 

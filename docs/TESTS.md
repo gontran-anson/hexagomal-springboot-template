@@ -89,6 +89,10 @@ class CommonEndpointsTest extends FunctionalTest {
 Helpers : `get(path)`, `send("POST", path, json)`, `send(request(path)…)` pour tout le reste (multipart…),
 `json(text)`. Chaque `Reply` expose `status()`, `body()` (JSON parsé, ou `null`) et `raw()` (en-têtes, corps brut).
 
+Avec l'outil d'authentification, chaque requête part avec le jeton de l'administrateur (tous les droits).
+`anonymous()` envoie les suivantes sans jeton, `as(token)` avec un autre ;
+`TestAuthentication.userToken(this, email)` donne le jeton d'un compte au profil `user` ([AUTH.md](AUTH.md#tests)).
+
 Pour un scénario qui demande un état particulier (une dépendance en panne…), on **ajoute** un bean de test
 via une `@TestConfiguration` imbriquée plutôt que de mocker — voir `HealthDownTest`.
 

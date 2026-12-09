@@ -17,7 +17,12 @@ configuration et leurs tests pesaient sur chaque projet, même ceux qui n'en uti
 - `./hexa feature:add <outil>` copie les fichiers et insère les blocs du manifeste (dépendances Maven,
   `application.yaml`, `compose.dev.yaml`…) avant les repères `hexa:anchor`, entre `hexa:begin`/`hexa:end <outil>`.
   `feature:remove` fait l'inverse, et refuse si du code hors de l'outil importe encore l'une de ses classes.
-  Un outil peut en exiger un autre (`requires: redis`) ; l'outil interne part avec le dernier qui s'en sert.
+  Un outil peut en exiger un autre (`requires: redis`, récursivement) ; l'outil interne part avec le dernier qui
+  s'en sert. Deux outils qui s'excluent (`conflicts:`, ex. `auth-local` / `auth-keycloak`) : ajouter l'un remplace
+  l'autre, ce qu'ils partagent reste.
+- **Migrations d'un outil** : nommées `V{{now}}__x.sql` dans `features/`, horodatées à l'installation (après toutes
+  les autres). Au retrait de l'outil, elles **restent** (une migration appliquée ne disparaît pas, ADR-0005) ; si
+  l'outil revient, la même est réutilisée.
 - **Base de données** : chaque base est un outil `features/db-<base>/` ; `./hexa db:use <base>` retire l'actuelle
   et installe la nouvelle (pilote, module Flyway, URL, service de dev, `DatabaseSchemaTest`). H2 est installée par défaut.
 - **Migrations portables** : une migration s'écrit une fois ; les types qui diffèrent sont des variables Flyway

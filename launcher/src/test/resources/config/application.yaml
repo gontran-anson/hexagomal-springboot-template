@@ -17,3 +17,4 @@ app:
     driver: memory
   messaging:
     driver: memory
+  # hexa:anchor app

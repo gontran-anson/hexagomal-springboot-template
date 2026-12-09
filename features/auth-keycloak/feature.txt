@@ -1,0 +1,42 @@
+description: Authentification par Keycloak (connexion, SSO, double authentification chez Keycloak ; comptes, profils, rôles chez nous).
+requires: auth
+conflicts: auth-local
+next: Réglages : app.auth.keycloak.* ; realm de dev : keycloak/realm-dev.json (docker compose -f compose.dev.yaml up -d keycloak). Doc : docs/AUTH.md.
+@@ infrastructure/pom.xml dependencies
+		<!-- Authentification Keycloak : jetons JWT (Nimbus, clés JWKS), appels REST (introspection, administration) -->
+		<dependency>
+			<groupId>org.springframework.security</groupId>
+			<artifactId>spring-security-oauth2-jose</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework</groupId>
+			<artifactId>spring-web</artifactId>
+		</dependency>
+@@ launcher/src/main/resources/application.yaml auth-settings
+    keycloak:
+      server-url: ${KEYCLOAK_URL:http://localhost:8180}
+      realm: app
+      client-id: api           # client confidentiel de l'API : introspection + administration des utilisateurs
+      client-secret: ${KEYCLOAK_CLIENT_SECRET:api-secret-change-me}
+      audience: api            # le jeton doit être destiné à l'API (claim aud) ; vide : pas de contrôle
+      introspect: true         # Keycloak confirme chaque nouveau jeton (session fermée, utilisateur désactivé)
+      introspection-cache-ttl: 5m   # réponse gardée au plus ce temps (et jamais au-delà de l'expiration du jeton)
+      health-check: true       # Keycloak dans /health
+@@ launcher/src/test/resources/config/application.yaml auth-settings
+    keycloak:
+      server-url: http://localhost:1   # jamais appelé : KeycloakTestDoubles
+      health-check: false
+@@ compose.dev.yaml services
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    command: start-dev --import-realm        # realm « app » : clients api et web, admin@example.com / admin
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin     # console : http://localhost:8180/admin (admin / admin)
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    volumes: ["./keycloak:/opt/keycloak/data/import:ro"]
+    ports: ["8180:8080"]
+@@ launcher/src/main/resources/openapi/introduction.md quickstart
+```bash
+# Le jeton vient de Keycloak (connexion du front) ; il accompagne chaque requête
+curl http://localhost:8080/me -H 'Authorization: Bearer <jeton Keycloak>'
+```

@@ -1,0 +1,50 @@
+description: Authentification locale : inscription, connexion, sessions (JWT ou jeton opaque, cookies), e-mail, mot de passe oublié, double authentification (TOTP).
+requires: auth mail
+conflicts: auth-keycloak
+next: Réglages : app.auth.* (jetons, cookies, durées, liens des e-mails). Administrateur : app.auth.admin.email. Doc : docs/AUTH.md.
+@@ infrastructure/pom.xml dependencies
+		<!-- Authentification locale : jetons JWT (Nimbus), BCrypt -->
+		<dependency>
+			<groupId>org.springframework.security</groupId>
+			<artifactId>spring-security-oauth2-jose</artifactId>
+		</dependency>
+@@ launcher/src/main/resources/application.yaml public-paths
+      - /auth/register
+      - /auth/login
+      - /auth/refresh
+      - /auth/verify-email
+      - /auth/resend-verification
+      - /auth/forgot-password
+      - /auth/reset-password
+@@ launcher/src/main/resources/application.yaml auth-settings
+    token: jwt               # jwt (signé, vérifié sans appel) | opaque (aléatoire, connu du cache : révocation immédiate)
+    jwt:
+      secret: ${JWT_SECRET:} # 32 caractères au moins, le même sur toutes les instances ; vide = aléatoire (dev)
+    local:
+      admin-password: ${ADMIN_PASSWORD:}  # vide : mot de passe aléatoire, écrit une fois dans le journal
+      registration-enabled: true          # inscription libre (POST /auth/register)
+      require-verified-email: true        # connexion seulement une fois l'adresse confirmée
+      access-token-ttl: 15m
+      refresh-token-ttl: 14d              # une session sans renouvellement pendant cette durée expire
+      session-max-age: 90d                # durée maximale d'une session, même renouvelée
+      max-failed-attempts: 5              # puis compte bloqué lock-duration
+      lock-duration: 15m
+      rate-limit-per-minute: 20           # requêtes /auth/* par adresse IP et par action
+      password-min-length: 12
+      bcrypt-strength: 12
+      totp-issuer: {{artifact}}           # nom affiché dans l'application d'authentification
+      # Liens des e-mails, vers le front ; {token} est remplacé.
+      verify-email-link: http://localhost:3000/verify-email?token={token}
+      reset-password-link: http://localhost:3000/reset-password?token={token}
+@@ launcher/src/test/resources/config/application.yaml auth-settings
+    local:
+      admin-password: Admin-Password-123
+      bcrypt-strength: 4
+      rate-limit-per-minute: 100000
+@@ launcher/src/main/resources/openapi/introduction.md quickstart
+```bash
+# Se connecter : le jeton d'accès accompagne ensuite chaque requête
+curl -X POST http://localhost:8080/auth/login -H 'Content-Type: application/json' \
+     -d '{"email":"admin@example.com","password":"<mot de passe>"}'
+curl http://localhost:8080/me -H 'Authorization: Bearer <accessToken>'
+```

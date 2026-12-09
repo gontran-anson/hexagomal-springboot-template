@@ -1,0 +1,64 @@
+package com.dev.api.account.model;
+
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Un compte : qui se connecte (l'identité) et ce qu'il peut faire (l'habilitation).
+ *
+ * Droits effectifs = rôles de ses profils + {@code grantedRoles} − {@code revokedRoles} ({@link #effectiveRoles}).
+ * {@code externalId} : l'identifiant chez le fournisseur d'identité externe (Keycloak : {@code sub}), sinon {@code null}.
+ * L'e-mail est toujours en minuscules.
+ */
+public record Account(UUID id, String email, String displayName, AccountStatus status, String externalId,
+                      boolean emailVerified, Set<String> profiles, Set<String> grantedRoles, Set<String> revokedRoles) {
+
+    public Account {
+        email = normalizeEmail(email);
+        profiles = Set.copyOf(profiles);
+        grantedRoles = Set.copyOf(grantedRoles);
+        revokedRoles = Set.copyOf(revokedRoles);
+    }
+
+    public static Account create(String email, String displayName, String externalId, boolean emailVerified, Set<String> profiles) {
+        return new Account(UUID.randomUUID(), email, displayName, AccountStatus.ACTIVE, externalId, emailVerified,
+                profiles, Set.of(), Set.of());
+    }
+
+    public static String normalizeEmail(String email) {
+        return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    public boolean active() {
+        return status == AccountStatus.ACTIVE;
+    }
+
+    /** Rôles des profils, plus les ajoutés, moins les retirés. */
+    public Set<String> effectiveRoles(Set<String> rolesOfProfiles) {
+        var roles = new java.util.TreeSet<>(rolesOfProfiles);
+        roles.addAll(grantedRoles);
+        roles.removeAll(revokedRoles);
+        return roles;
+    }
+
+    public Account withIdentity(String email, String displayName) {
+        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles);
+    }
+
+    public Account withStatus(AccountStatus status) {
+        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles);
+    }
+
+    public Account withExternalId(String externalId) {
+        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles);
+    }
+
+    public Account withEmailVerified() {
+        return new Account(id, email, displayName, status, externalId, true, profiles, grantedRoles, revokedRoles);
+    }
+
+    public Account withAccess(Set<String> profiles, Set<String> grantedRoles, Set<String> revokedRoles) {
+        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles);
+    }
+}

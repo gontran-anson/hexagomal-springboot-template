@@ -104,3 +104,24 @@ Exclusion mutuelle autour d'un travail, avec un **bail** (durée après laquelle
 **Message** / **sujet** :
 Un événement JSON publié sur un sujet (`order.placed`) via `MessagePublisherPort`, reçu par les
 `MessageHandler` abonnés (motifs `*` / `#`). **DLQ** : la file des messages qu'un handler a rejetés.
+
+## Authentification (outil auth)
+
+**Compte** (`Account`) :
+Une personne (ou un service) qui se connecte : identité (e-mail, nom), statut (actif, désactivé), profils et rôles.
+Toujours dans notre base, quel que soit le fournisseur. _Éviter_ : « utilisateur » (laissé aux modules métier, ex. `User`).
+
+**Rôle** :
+Un droit élémentaire, `ressource:action` (`post:read`). Fixé par les migrations.
+
+**Profil** :
+Un groupe nommé de rôles (`admin`, `user`), donné à des comptes. Les **droits effectifs** d'un compte = rôles de ses
+profils + rôles ajoutés − rôles retirés.
+
+**Fournisseur d'identité** :
+Qui vérifie les identifiants et émet les jetons : l'API elle-même (`auth-local`) ou Keycloak (`auth-keycloak`).
+
+**Session** / **jeton d'accès** / **jeton de renouvellement** :
+Une connexion d'un appareil (auth locale). Le jeton d'accès, court, accompagne chaque requête ; le jeton de
+renouvellement, à usage unique, en obtient de nouveaux. _Éviter_ : « session HTTP » (l'API est sans état).
+

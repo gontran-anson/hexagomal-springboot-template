@@ -51,6 +51,8 @@ L'assistant pose les questions une à une (Entrée = valeur proposée), récapit
   ? Outils à ajouter, séparés par des espaces (cache lock messaging storage) : storage cache
   ? Driver storage (local | s3) [local] :
   ? Driver cache (memory | redis) [memory] : redis
+  ? Authentification (…) (aucune | local | keycloak) [aucune] : local
+  ? Jeton d'accès (…) (jwt | opaque) [jwt] :
   ? Premier module à générer (vide = aucun) : Product name:String price:BigDecimal
   ? Repartir d'un historique git vierge (supprime celui du template) ? (o/n) [o] :
 ```
@@ -77,6 +79,7 @@ Une seule entrée pour tout, `./hexa` (sans argument : la liste) :
 ./hexa module:remove Post                                             # retire le module
 ./hexa feature:list                                                   # outils disponibles / installés
 ./hexa feature:add storage cache                                      # ajoute des outils (code + pom + yaml + compose)
+./hexa feature:add auth-local                                         # authentification (ou auth-keycloak) → docs/AUTH.md
 ./hexa feature:remove cache                                           # les retire (refusé si le code s'en sert)
 ./hexa db:use postgres                                                # change de base de données, à tout moment
 ./hexa migration:create add_phone_to_users                            # migration SQL vide, bien horodatée
@@ -90,7 +93,8 @@ Une seule entrée pour tout, `./hexa` (sans argument : la liste) :
 | Document | Pour quoi faire |
 | --- | --- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **Comprendre** l'architecture, les modules, les règles, et **ajouter une fonctionnalité** pas à pas |
-| [docs/OUTILS.md](docs/OUTILS.md) | Les outils de base : erreurs, pagination, CRUD, stockage, upload, cache, verrous, messages |
+| [docs/OUTILS.md](docs/OUTILS.md) | Les outils de base : erreurs, pagination, CRUD, stockage, upload, cache, verrous, messages, e-mails |
+| [docs/AUTH.md](docs/AUTH.md) | L'authentification (locale ou Keycloak) et les droits : comptes, profils, rôles |
 | [docs/API-DOC.md](docs/API-DOC.md) | Documenter l'API : la Javadoc des contrôleurs devient la page `/docs` (Scalar) |
 | [docs/GENERATEUR.md](docs/GENERATEUR.md) | Générer un module CRUD complet à partir d'un modèle |
 | [docs/TESTS.md](docs/TESTS.md) | La stratégie de test : quoi tester, où, comment |
@@ -159,4 +163,5 @@ Détails et règles : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
    `/health` la sondera automatiquement ; les migrations ne changent pas. Ajouter un outil : `./hexa feature:add …`.
 2. Ajouter vos fonctionnalités : `./hexa module:create …` pour un CRUD, sinon
    [« Ajouter une fonctionnalité »](docs/ARCHITECTURE.md#ajouter-une-fonctionnalité).
-3. Ajouter l'authentification (Spring Security) avant toute mise en ligne.
+3. Ajouter l'authentification avant toute mise en ligne : `./hexa feature:add auth-local` (ou `auth-keycloak`),
+   voir [docs/AUTH.md](docs/AUTH.md). Les modules générés ensuite demandent qui peut les appeler.

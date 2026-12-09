@@ -2,7 +2,11 @@ package com.dev.api.common.controller;
 
 import com.dev.api.common.exception.BusinessRuleException;
 import com.dev.api.common.exception.ConflictException;
+import com.dev.api.common.exception.ForbiddenException;
 import com.dev.api.common.exception.NotFoundException;
+import com.dev.api.common.exception.TooManyRequestsException;
+import com.dev.api.common.exception.UnauthorizedException;
+import java.time.Duration;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
@@ -34,6 +38,9 @@ class ApiExceptionHandlerTest {
         @GetMapping("/not-found") void notFound() { throw new NotFoundException("User", 42); }
         @GetMapping("/conflict") void conflict() { throw new ConflictException("email already used"); }
         @GetMapping("/rule") void rule() { throw new BusinessRuleException("too late to cancel"); }
+        @GetMapping("/unauthorized") void unauthorized() { throw new UnauthorizedException("invalid credentials"); }
+        @GetMapping("/forbidden") void forbidden() { throw new ForbiddenException("account disabled"); }
+        @GetMapping("/too-many") void tooMany() { throw new TooManyRequestsException("too many attempts", Duration.ofMinutes(15)); }
         @GetMapping("/boom") void boom() { throw new IllegalStateException("password=secret leaked in message"); }
         @PostMapping("/validate") void validate(@Valid @RequestBody Body body) {}
     }
@@ -59,6 +66,19 @@ class ApiExceptionHandlerTest {
     @Test
     void business_rule_is_422() throws Exception {
         mvc.perform(get("/rule")).andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.detail").value("too late to cancel"));
+    }
+
+    @Test
+    void unauthorized_is_401_and_forbidden_403() throws Exception {
+        mvc.perform(get("/unauthorized")).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.detail").value("invalid credentials"));
+        mvc.perform(get("/forbidden")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void too_many_requests_is_429_with_retry_after() throws Exception {
+        mvc.perform(get("/too-many"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Retry-After", "900"));
     }
 
     @Test

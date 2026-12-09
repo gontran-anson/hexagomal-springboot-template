@@ -18,12 +18,17 @@ Lire avant de coder : `docs/ARCHITECTURE.md` (règles + « Ajouter une fonctionn
   `CrudPersistencePort`), implémentée par un adaptateur dans `infrastructure/…/<feature>/adapter/` (persistance :
   étendre `JpaCrudAdapter`, entité qui étend `AuditableEntity`). Suppression logique partout (ADR-0009) : toute table a
   `deleted_at` ; requête native → ajouter `deleted_at IS NULL` ; unicité → index partiel `WHERE deleted_at IS NULL`.
-- Outils optionnels (ADR-0010) : stockage, cache, verrous, messages ne sont là qu'après `./hexa feature:add <outil>`
+- Outils optionnels (ADR-0010) : stockage, cache, verrous, messages, e-mails, authentification ne sont là qu'après `./hexa feature:add <outil>`
   (`./hexa feature:list`). Base de données : `./hexa db:use <base>`, jamais à la main dans le pom/yaml. Ne pas éditer
   les blocs `hexa:begin`/`hexa:end` ; après une modification de `features/` : `./hexa features:verify`.
-- Fichiers, cache, verrous, messages, transactions : injecter `ObjectStoragePort`, `FileServicePort`, `CachePort`,
-  `LockPort`, `MessagePublisherPort`, `TransactionPort` (handlers : `@Bean MessageHandler`). Ne pas utiliser S3Client, RedisTemplate ni
+- Fichiers, cache, verrous, messages, e-mails, transactions : injecter `ObjectStoragePort`, `FileServicePort`, `CachePort`,
+  `LockPort`, `MessagePublisherPort`, `MailPort`, `TransactionPort` (handlers : `@Bean MessageHandler`). Ne pas utiliser S3Client, RedisTemplate ni
   RabbitTemplate hors de `common/adapter` ; technologie choisie par `app.<outil>.driver` (ADR-0007, docs/OUTILS.md).
+- Authentification (ADR-0011, docs/AUTH.md) : `auth-local` ou `auth-keycloak`. Tout endpoint demande un compte
+  connecté sauf `app.auth.public-paths` ; droit fin = `@PreAuthorize("hasAuthority('<ressource>:<action>')")` sur la
+  méthode du contrôleur, le rôle créé par une migration (`INSERT INTO "roles"`, et `"profile_roles"` pour `admin`).
+  Appelant : `@AuthenticationPrincipal AuthenticatedAccount`. Comptes, profils, rôles : `AccountServicePort`,
+  `AccessServicePort` ; jamais de table d'utilisateurs ni de mot de passe hors de l'outil.
 - Un contrôleur par ressource, une méthode par endpoint nommée verbe + ressource (`createUser` = operationId, unique) ;
   DTO aux noms uniques dans toute l'API (ADR-0003). Chaque méthode appelle un port API, jamais un service, un port SPI ni un
   adaptateur. Listes : `PageQuery` en entrée, `PageResponse` en sortie.

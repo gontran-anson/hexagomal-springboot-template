@@ -44,8 +44,16 @@ public abstract class FunctionalTest {
                 .method(method, jsonBody == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(jsonBody)));
     }
 
+    // hexa:anchor members
+
     public HttpRequest.Builder request(String path) {
-        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path));
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url(path)));
+        // hexa:anchor request
+        return request;
+    }
+
+    public String url(String path) {
+        return "http://localhost:" + port + path;
     }
 
     public Reply send(HttpRequest.Builder request) throws Exception {

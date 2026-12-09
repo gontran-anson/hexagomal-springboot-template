@@ -257,7 +257,8 @@ final class OpenApiEnricher {
         return openApi.getComponents().getSchemas().get(ref.substring(ref.lastIndexOf('/') + 1));
     }
 
-    private static void addProblem(Operation operation, HttpStatus status, String description) {
+    static void addProblem(Operation operation, HttpStatus status, String description) {
+        if (operation.getResponses() == null) operation.setResponses(new ApiResponses());
         String code = String.valueOf(status.value());
         ApiResponse existing = operation.getResponses().get(code);
         if (existing != null && existing.getContent() != null && existing.getContent().containsKey(PROBLEM_JSON)) {

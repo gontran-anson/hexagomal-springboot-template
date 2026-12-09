@@ -2,7 +2,11 @@ package com.dev.api.common.controller;
 
 import com.dev.api.common.exception.BusinessRuleException;
 import com.dev.api.common.exception.ConflictException;
+import com.dev.api.common.exception.ForbiddenException;
 import com.dev.api.common.exception.NotFoundException;
+import com.dev.api.common.exception.TooManyRequestsException;
+import com.dev.api.common.exception.UnauthorizedException;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -27,9 +31,12 @@ import java.util.Map;
  *
  * <table>
  *   <tr><th>Exception</th><th>HTTP</th></tr>
+ *   <tr><td>{@link UnauthorizedException}</td><td>401</td></tr>
+ *   <tr><td>{@link ForbiddenException}</td><td>403</td></tr>
  *   <tr><td>{@link NotFoundException}</td><td>404</td></tr>
  *   <tr><td>{@link ConflictException}</td><td>409</td></tr>
  *   <tr><td>{@link BusinessRuleException}</td><td>422</td></tr>
+ *   <tr><td>{@link TooManyRequestsException}</td><td>429 + {@code Retry-After}</td></tr>
  *   <tr><td>Validation {@code @Valid} d'un corps</td><td>400 + {@code errors: {champ: message}}</td></tr>
  *   <tr><td>Erreurs Spring MVC (JSON illisible, paramètre manquant, 405, 413…)</td><td>leur code standard (hérité)</td></tr>
  *   <tr><td>Toute autre exception</td><td>500, <b>sans</b> le message (journalisé côté serveur)</td></tr>
@@ -44,6 +51,18 @@ import java.util.Map;
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+    @ExceptionHandler(UnauthorizedException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    ProblemDetail unauthorized(UnauthorizedException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, e.getMessage());
+    }
+
+    @ExceptionHandler(ForbiddenException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    ProblemDetail forbidden(ForbiddenException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, e.getMessage());
+    }
 
     @ExceptionHandler(NotFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
@@ -62,6 +81,15 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ProblemDetail businessRule(BusinessRuleException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
     }
+
+    @ExceptionHandler(TooManyRequestsException.class)
+    @ResponseStatus(HttpStatus.TOO_MANY_REQUESTS)
+    ProblemDetail tooManyRequests(TooManyRequestsException e, HttpServletResponse response) {
+        response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1, e.retryAfter().toSeconds())));
+        return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, e.getMessage());
+    }
+
+    // hexa:anchor handlers
 
     /** Filet de sécurité : le détail technique reste dans les logs, jamais dans la réponse. */
     @ExceptionHandler(Exception.class)
