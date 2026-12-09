@@ -1,0 +1,29 @@
+description: Messages (MessagePublisherPort, MessageHandler) : en mémoire ou RabbitMQ, avec file d'erreurs.
+next: Driver : app.messaging.driver (memory | rabbitmq). Publier : MessagePublisherPort ; recevoir : un @Bean MessageHandler. Doc : docs/OUTILS.md, §8.
+@@ infrastructure/pom.xml dependencies
+		<!-- Messagerie (app.messaging.driver = rabbitmq) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-rabbitmq</artifactId>
+		</dependency>
+@@ infrastructure/pom.xml test-dependencies
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-rabbitmq</artifactId>
+			<scope>test</scope>
+		</dependency>
+@@ launcher/src/main/resources/application.yaml spring
+  # RabbitMQ n'est contacté que si app.messaging.driver = rabbitmq.
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+@@ launcher/src/main/resources/application.yaml app
+  messaging:
+    driver: memory           # memory (synchrone, même processus) | rabbitmq
+    exchange: events         # exchange topic partagé par les services
+@@ compose.dev.yaml services
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    ports: ["5672:5672", "15672:15672"]   # console : http://localhost:15672 (guest / guest)

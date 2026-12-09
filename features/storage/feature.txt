@@ -1,0 +1,58 @@
+description: Stockage de fichiers (ObjectStoragePort : disque local ou S3) et upload sécurisé (POST /files, GET/DELETE /files/{key}).
+next: Driver : app.storage.driver (local | s3). Injecter ObjectStoragePort ou FileServicePort. Doc : docs/OUTILS.md, §4 et §5.
+@@ pom.xml dependency-management
+			<!-- Versions alignées des modules AWS -->
+			<dependency>
+				<groupId>software.amazon.awssdk</groupId>
+				<artifactId>bom</artifactId>
+				<version>2.60.1</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+@@ infrastructure/pom.xml dependencies
+		<!-- Stockage S3 / MinIO / RustFS (app.storage.driver = s3) -->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3</artifactId>
+			<exclusions>
+				<!-- Client asynchrone inutile : seul le client synchrone est utilisé. -->
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+@@ launcher/src/main/resources/application.yaml spring
+  servlet:
+    multipart:
+      # Au-delà → 413. Borne aussi la mémoire/le disque qu'un seul appel peut consommer.
+      max-file-size: 10MB
+      max-request-size: 10MB
+@@ launcher/src/main/resources/application.yaml app
+  storage:
+    driver: local            # local | s3 (S3, MinIO, RustFS, R2… tout ce qui parle S3)
+    local:
+      root: ./storage        # dossier racine du driver local
+    s3:
+      endpoint:              # vide = AWS ; sinon ex. http://localhost:9000 (RustFS/MinIO)
+      region: us-east-1
+      bucket: {{artifact}}
+      access-key:            # vide = chaîne d'identifiants AWS par défaut (variables d'env, rôle IAM…)
+      secret-key:
+      path-style: true       # true pour RustFS/MinIO, false pour AWS
+      create-bucket: false   # crée le bucket au démarrage s'il manque (dev)
+@@ compose.dev.yaml services
+  rustfs:
+    image: rustfs/rustfs:1.0.7             # compatible S3 (comme MinIO ou AWS S3)
+    environment:
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+    ports: ["9000:9000", "9001:9001"]      # console : http://localhost:9001
+    # API : APP_STORAGE_DRIVER=s3 APP_STORAGE_S3_ENDPOINT=http://localhost:9000 APP_STORAGE_S3_ACCESS_KEY=rustfsadmin
+    #       APP_STORAGE_S3_SECRET_KEY=rustfsadmin APP_STORAGE_S3_CREATE_BUCKET=true
+@@ launcher/src/main/resources/openapi/introduction.md quickstart
+```bash
+# Envoyer un fichier, puis le relire
+curl -F "file=@photo.png;type=image/png" http://localhost:8080/files
+curl -O http://localhost:8080/files/uploads/<clé>.png
+```

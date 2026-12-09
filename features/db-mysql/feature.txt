@@ -1,0 +1,50 @@
+description: MySQL 8.
+next: Base locale : docker compose -f compose.dev.yaml up -d mysql — puis ./hexa dev. En production : DB_URL, DB_USERNAME, DB_PASSWORD.
+@@ launcher/pom.xml database
+		<!-- Pilote JDBC -->
+		<dependency>
+			<groupId>com.mysql</groupId>
+			<artifactId>mysql-connector-j</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-mysql</artifactId>
+		</dependency>
+		<!-- Tests fonctionnels : sur H2 en mémoire (rapides, sans Docker) -->
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- DatabaseSchemaTest : migrations et entités vérifiées sur la vraie base (Docker requis, sinon ignoré) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-testcontainers</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-mysql</artifactId>
+			<scope>test</scope>
+		</dependency>
+@@ launcher/src/main/resources/application.yaml database
+  datasource:
+    # Surchargeable par variables d'environnement (DB_URL, DB_USERNAME, DB_PASSWORD). Base locale : compose.dev.yaml.
+    url: ${DB_URL:jdbc:mysql://localhost:3306/{{database}}}
+    username: ${DB_USERNAME:app}
+    password: ${DB_PASSWORD:app}
+@@ compose.dev.yaml services
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: {{database}}
+      MYSQL_USER: app
+      MYSQL_PASSWORD: app
+      MYSQL_ROOT_PASSWORD: root
+    ports: ["3306:3306"]

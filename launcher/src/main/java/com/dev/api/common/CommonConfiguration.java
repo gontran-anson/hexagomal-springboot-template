@@ -1,11 +1,7 @@
 package com.dev.api.common;
 
-import com.dev.api.common.model.UploadPolicy;
-import com.dev.api.common.port.api.FileServicePort;
 import com.dev.api.common.port.api.MonitoringServicePort;
 import com.dev.api.common.port.spi.HealthProbePort;
-import com.dev.api.common.port.spi.ObjectStoragePort;
-import com.dev.api.common.service.FileService;
 import com.dev.api.common.service.MonitoringService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -30,11 +26,5 @@ public class CommonConfiguration {
     MonitoringServicePort monitoringService(List<HealthProbePort> probes) {
         Instant jvmStart = Instant.ofEpochMilli(ManagementFactory.getRuntimeMXBean().getStartTime());
         return new MonitoringService(probes, Duration.ofSeconds(3), jvmStart, Clock.systemUTC());
-    }
-
-    /** {@code POST /files} : images et PDF, 10 Mo max. Autre besoin → une autre {@link UploadPolicy}. */
-    @Bean
-    FileServicePort fileService(ObjectStoragePort storage) {
-        return new FileService(storage, UploadPolicy.imagesAndPdf());
     }
 }

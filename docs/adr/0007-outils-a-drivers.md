@@ -27,3 +27,5 @@ des abstractions de ce type (Drive, BentoCache) : le code métier est le même q
 - Le port vise le plus petit dénominateur commun : une fonction propre à une technologie (versions d'objets
   S3, priorités RabbitMQ…) passe par un port dédié dans la fonctionnalité qui en a besoin, pas par le port générique.
 - Les tests d'adaptateurs avec Docker sont ignorés (et non en échec) sur une machine sans Docker.
+- Complété par [ADR-0010](0010-outils-optionnels-et-bases-interchangeables.md) : chaque outil est optionnel et
+  s'ajoute par `./hexa feature:add`.

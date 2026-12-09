@@ -1,16 +1,18 @@
 # API — template Spring Boot hexagonal
 
 Template de microservice Spring Boot 4 / Java 17 en **architecture hexagonale stricte** (ports & adaptateurs).
-Il démarre sans rien installer (H2 en mémoire) et fournit :
+Il démarre sans rien installer (H2 en mémoire) et reste **léger** : on n'ajoute que ce dont le projet a besoin.
 
-- un module `common` : health check, ping, uptime, **upload de fichiers** sécurisé ;
-- des **outils de base** au code identique quelle que soit la technologie derrière (driver choisi en configuration) :
-  - **stockage d'objets** : disque local ou S3 (AWS, MinIO, RustFS, R2…) ;
-  - **cache** façon BentoCache : mémoire + Redis, bus d'invalidation, anti-ruée, période de grâce ;
-  - **verrous** distribués (mémoire ou Redis) et **transactions** ;
-  - **messages** : publication / abonnement (mémoire ou RabbitMQ, avec file d'erreurs) ;
-  - erreurs uniformes (RFC 9457), pagination, persistance CRUD générique (JPA) avec **suppression logique**,
-    migrations SQL (Flyway) ;
+- **Le socle** : health check, ping, uptime ; erreurs uniformes (RFC 9457), pagination, persistance CRUD générique
+  (JPA) avec **suppression logique**, transactions, migrations SQL (Flyway) ;
+- **la base de données au choix**, changeable à tout moment : `./hexa db:use h2 | postgres | mysql | mariadb |
+  sqlite | oracle | sqlserver` — les migrations s'écrivent une fois pour toutes les bases ;
+- **des outils optionnels**, ajoutés par une commande avec leur code, leurs dépendances et leur configuration
+  (`./hexa feature:add <outil>`), au code identique quelle que soit la technologie derrière :
+  - `storage` : **stockage d'objets** (disque local ou S3 : AWS, MinIO, RustFS, R2…) et **upload** sécurisé (`/files`) ;
+  - `cache` : façon BentoCache — mémoire + Redis, bus d'invalidation, anti-ruée, période de grâce ;
+  - `lock` : **verrous** (mémoire ou Redis) ;
+  - `messaging` : **messages**, publication / abonnement (mémoire ou RabbitMQ, avec file d'erreurs) ;
 - une **documentation d'API** interactive (Scalar, `/docs`) écrite… dans la Javadoc ;
 - un **générateur** qui crée un module CRUD complet (contrôleur → port API → service → port SPI → table SQL,
   tests compris) en une commande, avec relations entre modèles, et qui sait aussi le supprimer.
@@ -45,17 +47,17 @@ L'assistant pose les questions une à une (Entrée = valeur proposée), récapit
   ? Package Java racine [com.acme.monprojet] :
   ? Titre de l'API (page /docs) [Mon projet] :
   ? URL du dépôt git (vide = plus tard, ./hexa repo:set) : git@github.com:acme/mon-projet.git
-  ? Stockage des fichiers (local | s3) [local] :
-  ? Cache (memory | redis) [memory] :
-  ? Verrous (memory | redis) [memory] :
-  ? Messages (memory | rabbitmq) [memory] :
+  ? Base de données (h2 | postgres | mysql | mariadb | sqlite | oracle | sqlserver) [h2] : postgres
+  ? Outils à ajouter, séparés par des espaces (cache lock messaging storage) : storage cache
+  ? Driver storage (local | s3) [local] :
+  ? Driver cache (memory | redis) [memory] : redis
   ? Premier module à générer (vide = aucun) : Product name:String price:BigDecimal
   ? Repartir d'un historique git vierge (supprime celui du template) ? (o/n) [o] :
 ```
 
 Il renomme le package (sources déplacées), le `groupId`/`artifactId` des 5 `pom.xml`, le nom de l'application, le
-titre de la doc, règle les drivers dans `application.yaml`, met l'URL du dépôt partout, réinitialise git et
-génère le premier module. Rien n'est modifié avant la confirmation finale.
+titre de la doc, installe la base et les outils choisis (avec leur driver), met l'URL du dépôt partout,
+réinitialise git et génère le premier module. Rien n'est modifié avant la confirmation finale.
 
 Ensuite :
 
@@ -73,11 +75,16 @@ Une seule entrée pour tout, `./hexa` (sans argument : la liste) :
 ./hexa module:create User firstName:String email:String age:Integer   # → /users, prêt et testé
 ./hexa module:create Post title:String author:User                    # → /posts, référence un User
 ./hexa module:remove Post                                             # retire le module
+./hexa feature:list                                                   # outils disponibles / installés
+./hexa feature:add storage cache                                      # ajoute des outils (code + pom + yaml + compose)
+./hexa feature:remove cache                                           # les retire (refusé si le code s'en sert)
+./hexa db:use postgres                                                # change de base de données, à tout moment
 ./hexa migration:create add_phone_to_users                            # migration SQL vide, bien horodatée
 ./hexa repo:set git@github.com:acme/orders-api.git                    # change l'URL du dépôt partout
 ./hexa dev                                                            # lance l'API → http://localhost:8080/docs
 ./hexa test                                                           # ./mvnw verify
 ./hexa generator:verify                                               # après une modification du générateur
+./hexa features:verify                                                # après une modification d'un outil (features/)
 ```
 
 | Document | Pour quoi faire |
@@ -92,9 +99,9 @@ Une seule entrée pour tout, `./hexa` (sans argument : la liste) :
 
 ## Démarrer
 
-Prérequis : un JDK 17+. Maven est fourni (`./mvnw`). Docker est **optionnel** : sans lui, les tests contre Redis,
-RabbitMQ et S3 sont simplement ignorés ; avec `docker compose -f compose.dev.yaml up -d`, on peut lancer l'API sur
-les vrais services ([OUTILS.md](docs/OUTILS.md)).
+Prérequis : un JDK 17+. Maven est fourni (`./mvnw`). Docker est **optionnel** : sans lui, les tests contre les
+vrais services (base, Redis, RabbitMQ, S3) sont simplement ignorés ; avec `docker compose -f compose.dev.yaml up -d`,
+on lance la base et les services choisis ([OUTILS.md](docs/OUTILS.md)).
 
 ```bash
 ./hexa dev                                     # lance l'API sur http://localhost:8080 (recompile les 4 modules)
@@ -102,8 +109,8 @@ les vrais services ([OUTILS.md](docs/OUTILS.md)).
 java -jar launcher/target/*.jar                # le jar produit par `./hexa test`, nommé comme le projet
 ```
 
-Les tests fonctionnels tournent toujours sur les drivers mémoire/local, quels que soient ceux de
-`application.yaml` : pas besoin de Redis ni de RabbitMQ pour `./hexa test`.
+Les tests fonctionnels tournent toujours sur H2 et les outils en mémoire, quelles que soient la base et les
+technologies choisies : pas besoin de Docker pour `./hexa test`. La vraie base est vérifiée par `DatabaseSchemaTest`.
 
 ## Endpoints de base (module `common`)
 
@@ -112,9 +119,9 @@ Les tests fonctionnels tournent toujours sur les drivers mémoire/local, quels q
 | GET | `/ping` | `200 {"message":"pong"}` | *Liveness* : le processus répond. Ne touche à rien. |
 | GET | `/health` | `200` ou `503` + détail par dépendance | *Readiness* : les dépendances obligatoires (BDD…) répondent. Jamais mis en cache. |
 | GET | `/uptime` | `200 {"startedAt","uptime","uptimeSeconds"}` | Depuis quand le service tourne (`uptime` en ISO-8601, ex. `PT1H30M`). |
-| POST | `/files` | `201 {"key","url"}` | Upload multipart (champ `file`) : png, jpeg, webp, pdf, 10 Mo max, contenu vérifié. [Détails](docs/OUTILS.md#5-upload-de-fichiers--fileserviceport) |
-| GET | `/files/{key}` | `200` + contenu | Relire un fichier envoyé. |
-| DELETE | `/files/{key}` | `204` | Supprimer un fichier envoyé. |
+| POST | `/files` | `201 {"key","url"}` | *Avec l'outil `storage`.* Upload multipart (champ `file`) : png, jpeg, webp, pdf, 10 Mo max, contenu vérifié. [Détails](docs/OUTILS.md#5-upload-de-fichiers--fileserviceport) |
+| GET | `/files/{key}` | `200` + contenu | *Avec l'outil `storage`.* Relire un fichier envoyé. |
+| DELETE | `/files/{key}` | `204` | *Avec l'outil `storage`.* Supprimer un fichier envoyé. |
 
 Toutes les erreurs sortent en `application/problem+json` (404, 409, 422, 400 avec détail par champ, 500 sans fuite).
 ⚠️ Aucune authentification n'est fournie : à ajouter avant toute mise en ligne (en particulier pour `/files`).
@@ -134,12 +141,13 @@ Toutes les erreurs sortent en `application/problem+json` (404, 409, 422, 400 ave
 ```
 domain/          Le cœur. Java pur, zéro dépendance.   modèle · port/api · service · port/spi
 application/     Entrée HTTP (REST).                   contrôleurs → appellent les ports API
-infrastructure/  Adaptateurs (BDD, S3, Redis, Rabbit). implémentent les ports SPI
+infrastructure/  Adaptateurs (BDD…).                   implémentent les ports SPI
 launcher/        Assemblage + démarrage.               main · *Configuration · migrations SQL · tests fonctionnels
-hexa, hexa.cmd   Les commandes du projet.              init · module:create · migration:create · dev · test…
+features/        Outils optionnels et bases.           storage · cache · lock · messaging · db-postgres… (./hexa feature:add, db:use)
+hexa, hexa.cmd   Les commandes du projet.              init · module:create · feature:add · db:use · dev · test…
 create.sh        Création en une ligne (curl | sh).    supprimé du projet créé par ./hexa init
 scripts/         Ce que ./hexa appelle.                Hexa.java · GenerateModule.java · SetRepository.java · verify-generator.sh
-compose.dev.yaml Redis, RabbitMQ, RustFS en local.     pour essayer les drivers réels
+compose.dev.yaml Services de dev (base, Redis…).       remplis par db:use et feature:add
 ```
 
 Dans chaque module, le code est rangé **par fonctionnalité** (`com.dev.api.<fonctionnalité>.…`), pas par type technique.
@@ -147,8 +155,8 @@ Détails et règles : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Après `./hexa init`
 
-1. Remplacer H2 par la vraie base : voir [OUTILS.md › Passer à PostgreSQL](docs/OUTILS.md#9-migrations-sql-flyway).
-   `/health` la sondera automatiquement ; les migrations ne changent pas.
+1. Changer de base si besoin : `./hexa db:use postgres` (voir [OUTILS.md › Changer de base](docs/OUTILS.md#changer-de-base-de-données)).
+   `/health` la sondera automatiquement ; les migrations ne changent pas. Ajouter un outil : `./hexa feature:add …`.
 2. Ajouter vos fonctionnalités : `./hexa module:create …` pour un CRUD, sinon
    [« Ajouter une fonctionnalité »](docs/ARCHITECTURE.md#ajouter-une-fonctionnalité).
 3. Ajouter l'authentification (Spring Security) avant toute mise en ligne.

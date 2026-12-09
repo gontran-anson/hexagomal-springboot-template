@@ -9,12 +9,14 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -35,11 +37,17 @@ public class Hexa {
               module:create <Modèle> <champ:Type>…  Génère un module CRUD complet   ex. module:create User email:String age:Integer
                                                     Référence : un type = un modèle existant (author:User). Option --plural=People
               module:remove <Modèle> [--yes]        Retire un module (refusé s'il est encore référencé)
+              feature:list                          Les outils disponibles (cache, verrous, messages, stockage) et ceux installés
+              feature:add <outil>…                  Ajoute un outil : code, dépendances, configuration   ex. feature:add cache storage
+              feature:remove <outil>… [--yes]       Retire un outil (refusé si votre code s'en sert encore)
+              db:use <base>                         Choisit la base de données, à tout moment   ex. db:use postgres
+                                                    %s
               migration:create <description>        Crée une migration SQL vide    ex. migration:create add_phone_to_users
               repo:set <URL git>                    Change l'URL du dépôt partout  ex. repo:set git@github.com:acme/orders-api.git
               dev                                   Lance l'API (http://localhost:8080, doc : /docs)
               test                                  ./mvnw verify (tests + règles d'architecture)
               generator:verify                      Vérifie le générateur de bout en bout (après l'avoir modifié)
+              features:verify [base…]               Vérifie tous les outils et toutes les bases (après en avoir modifié un)
             """;
 
     public static void main(String[] args) throws Exception {
@@ -47,7 +55,7 @@ public class Hexa {
             fail("À lancer depuis la racine du projet.");
         }
         if (args.length == 0 || Set.of("help", "-h", "--help").contains(args[0])) {
-            System.out.print(HELP);
+            System.out.print(HELP.formatted(String.join(" | ", DATABASES)));
             return;
         }
         List<String> rest = Arrays.asList(args).subList(1, args.length);
@@ -55,14 +63,19 @@ public class Hexa {
             case "init" -> init();
             case "module:create" -> script("GenerateModule.java", rest);
             case "module:remove" -> script("GenerateModule.java", concat(List.of("--remove"), rest));
+            case "feature:list" -> listFeatures();
+            case "feature:add" -> addFeatures(rest);
+            case "feature:remove" -> removeFeatures(rest);
+            case "db:use" -> useDatabase(rest);
             case "migration:create" -> createMigration(rest);
             case "repo:set" -> script("SetRepository.java", rest);
             case "dev" -> run(concat(mvnw(), List.of("-q", "-pl", "launcher", "-am", "spring-boot:run")));
             case "test" -> run(concat(mvnw(), List.of("verify")));
             case "generator:verify" -> run(List.of("bash", "scripts/verify-generator.sh"));
+            case "features:verify" -> run(concat(List.of("bash", "scripts/verify-features.sh"), rest));
             default -> {
                 System.err.println("Commande inconnue « " + args[0] + " ».\n");
-                System.err.print(HELP);
+                System.err.print(HELP.formatted(String.join(" | ", DATABASES)));
                 yield 1;
             }
         };
@@ -94,10 +107,14 @@ public class Hexa {
         String title = ask("Titre de l'API (page /docs)", capitalize(name.replace('-', ' ')), "[^\"#]+", "sans \" ni #");
         String repo = ask("URL du dépôt git (vide = plus tard, ./hexa repo:set)", "", "|git@.+|https://.+",
                 "git@hôte:groupe/projet.git ou https://hôte/groupe/projet");
-        String storage = choose("Stockage des fichiers", "local", "s3");
-        String cache = choose("Cache", "memory", "redis");
-        String lock = choose("Verrous", "memory", "redis");
-        String messaging = choose("Messages", "memory", "rabbitmq");
+        String database = choose("Base de données", DATABASES.toArray(String[]::new));
+        String tools = ask("Outils à ajouter, séparés par des espaces (" + String.join(" ", TOOLS.keySet()) + ")", "",
+                "|(" + String.join("|", TOOLS.keySet()) + ")( (" + String.join("|", TOOLS.keySet()) + "))*",
+                "parmi " + String.join(", ", TOOLS.keySet()) + " ; vide = aucun (ajout possible plus tard : ./hexa feature:add)");
+        Map<String, String> drivers = new LinkedHashMap<>();
+        for (String tool : tools.isEmpty() ? List.<String>of() : List.of(tools.split(" "))) {
+            drivers.put(tool, choose("Driver " + tool, TOOLS.get(tool)));
+        }
         String module = ask("Premier module à générer (vide = aucun)", "", "|[A-Z][A-Za-z0-9]*( \\S+)*",
                 "ex. Product name:String price:BigDecimal");
         boolean resetGit = Files.isDirectory(ROOT.resolve(".git"))
@@ -110,10 +127,12 @@ public class Hexa {
                     package   %s
                     titre     %s
                     dépôt     %s
-                    drivers   stockage=%s  cache=%s  verrous=%s  messages=%s
+                    base      %s
+                    outils    %s
                     module    %s
                     git       %s
-                %n""", name, group, pkg, title, repo.isEmpty() ? "(plus tard)" : repo, storage, cache, lock, messaging,
+                %n""", name, group, pkg, title, repo.isEmpty() ? "(plus tard)" : repo, database,
+                drivers.isEmpty() ? "(aucun)" : drivers.entrySet().stream().map(d -> d.getKey() + "=" + d.getValue()).collect(Collectors.joining("  ")),
                 module.isEmpty() ? "(aucun)" : module, resetGit ? "nouvel historique" : "inchangé");
         if (!yes("Appliquer", true)) {
             System.out.println("Abandon : rien n'a été modifié.");
@@ -136,20 +155,25 @@ public class Hexa {
             Files.writeString(pom, s);
         }
 
-        // 3. Configuration : nom, base H2, bucket, titre de la doc, drivers.
-        Path yaml = ROOT.resolve("launcher/src/main/resources/application.yaml");
+        // 3. Configuration : nom de l'application, titre de la doc.
+        Path yaml = ROOT.resolve(CONFIG);
         String config = Files.readString(yaml);
         config = once(config, "(?m)^(  application:\\n    name: )\\S+", name);
-        config = once(config, "(jdbc:h2:mem:)[^;]+", name);
-        config = once(config, "(?m)^(      bucket: )\\S+", name);
         config = once(config, "(?m)^(    title: ).*?(\\s+#.*)?$", "\"" + title + "\"");
         config = once(config, "(?m)^(  page-title: ).*$", "\"" + title + " — documentation\"");
-        for (Map.Entry<String, String> d : Map.of("storage", storage, "cache", cache, "lock", lock, "messaging", messaging).entrySet()) {
-            config = once(config, "(?m)^(  " + d.getKey() + ":\\n    driver: )\\w+", d.getValue());
-        }
         Files.writeString(yaml, config);
 
-        // 4. Dépôt git.
+        // 4. Base de données (toujours réinstallée : ses noms suivent le nouvel artifactId) et outils, avec leur driver.
+        Pack currentDb = installedDatabase();
+        if (currentDb != null) uninstall(currentDb);
+        install(pack("db-" + database));
+        for (Map.Entry<String, String> d : drivers.entrySet()) {
+            if (addFeatures(List.of(d.getKey())) != 0) return 1;
+            String c = Files.readString(yaml);
+            Files.writeString(yaml, once(c, "(?m)^(  " + TOOLS_CONFIG.get(d.getKey()) + ":\\n    driver: )\\w+", d.getValue()));
+        }
+
+        // 5. Dépôt git.
         if (!repo.isEmpty() && script("SetRepository.java", List.of(repo)) != 0) return 1;
         if (resetGit) {
             deleteTree(ROOT.resolve(".git"));
@@ -157,10 +181,10 @@ public class Hexa {
             if (!repo.isEmpty()) run(List.of("git", "remote", "add", "origin", repo));
         }
 
-        // 5. create.sh ne sert qu'à créer un projet depuis le template : inutile dans le projet créé.
+        // 6. create.sh ne sert qu'à créer un projet depuis le template : inutile dans le projet créé.
         Files.deleteIfExists(ROOT.resolve("create.sh"));
 
-        // 6. Premier module.
+        // 7. Premier module.
         if (!module.isEmpty() && script("GenerateModule.java", List.of(module.split("\\s+"))) != 0) return 1;
 
         System.out.printf("""
@@ -170,30 +194,35 @@ public class Hexa {
                     ./hexa dev        lancer l'API  → http://localhost:8080/docs
                     ./hexa test       tout vérifier
                     ./hexa            toutes les commandes
-                %s%n""", name, needsServices(storage, cache, lock, messaging)
-                ? "\n    Drivers réels choisis : démarrer les services en local avec  docker compose -f compose.dev.yaml up -d\n"
+                %s%n""", name, needsServices(database, drivers.values())
+                ? "\n    Services choisis : les démarrer en local avec  docker compose -f compose.dev.yaml up -d\n"
                 : "");
         return 0;
     }
 
-    static boolean needsServices(String... drivers) {
-        return !Set.of("local", "memory").containsAll(List.of(drivers));
+    static boolean needsServices(String database, java.util.Collection<String> drivers) {
+        return !Set.of("h2", "sqlite").contains(database) || !Set.of("local", "memory").containsAll(drivers);
     }
 
+    /** Déplace le package dans chaque dossier de sources Java : les 4 modules, et les outils de features/. */
     static void movePackage(String from, String to) throws IOException {
-        for (String module : List.of("domain", "application", "infrastructure", "launcher")) {
-            for (String scope : List.of("main", "test")) {
-                Path java = ROOT.resolve(module + "/src/" + scope + "/java");
-                Path source = java.resolve(from.replace('.', '/'));
-                if (!Files.isDirectory(source)) continue;
-                // Par un dossier temporaire : la cible peut être à l'intérieur de la source (a.b → a.b.c).
-                Path tmp = java.resolve(".hexa-move");
-                Files.move(source, tmp);
-                deleteEmptyParents(source.getParent(), java);
-                Path target = java.resolve(to.replace('.', '/'));
-                Files.createDirectories(target.getParent());
-                Files.move(tmp, target);
-            }
+        List<Path> sourceRoots;
+        try (Stream<Path> walk = Files.walk(ROOT)) {
+            sourceRoots = walk.filter(Files::isDirectory)
+                    .filter(d -> d.endsWith(Path.of("src", "main", "java")) || d.endsWith(Path.of("src", "test", "java")))
+                    .filter(d -> { for (Path part : ROOT.relativize(d)) if (SKIPPED_DIRS.contains(part.toString())) return false; return true; })
+                    .toList();
+        }
+        for (Path java : sourceRoots) {
+            Path source = java.resolve(from.replace('.', '/'));
+            if (!Files.isDirectory(source)) continue;
+            // Par un dossier temporaire : la cible peut être à l'intérieur de la source (a.b → a.b.c).
+            Path tmp = java.resolve(".hexa-move");
+            Files.move(source, tmp);
+            deleteEmptyParents(source.getParent(), java);
+            Path target = java.resolve(to.replace('.', '/'));
+            Files.createDirectories(target.getParent());
+            Files.move(tmp, target);
         }
     }
 
@@ -235,6 +264,299 @@ public class Hexa {
         return dot > 0 && TEXT.contains(n.substring(dot + 1));
     }
 
+    // ---------------------------------------------------------------------------------------------- outils (features/)
+    //
+    // Un outil = un dossier features/<nom>/ : ses fichiers, rangés comme dans le projet, et un manifeste feature.txt :
+    //   description: …        requires: redis        hidden: true (outil interne, ajouté par dépendance)
+    //   @@ <fichier> <ancre>   puis le bloc à insérer dans <fichier>, avant la ligne « hexa:anchor <ancre> ».
+    // Un bloc inséré est entouré de « hexa:begin <outil> » / « hexa:end <outil> » : c'est ce qui permet de le retirer,
+    // et de savoir si l'outil est installé. {{artifact}} et {{database}} y sont remplacés par le nom du projet.
+
+    static final String CONFIG = "launcher/src/main/resources/application.yaml";
+    static final List<String> DATABASES = List.of("h2", "postgres", "mysql", "mariadb", "sqlite", "oracle", "sqlserver");
+    /** Outil → ses drivers (le premier est celui par défaut). */
+    static final Map<String, String[]> TOOLS = new LinkedHashMap<>();
+    static final Map<String, String> TOOLS_CONFIG = Map.of("cache", "cache", "lock", "lock", "messaging", "messaging", "storage", "storage");
+    static {
+        TOOLS.put("cache", new String[]{"memory", "redis"});
+        TOOLS.put("lock", new String[]{"memory", "redis"});
+        TOOLS.put("messaging", new String[]{"memory", "rabbitmq"});
+        TOOLS.put("storage", new String[]{"local", "s3"});
+    }
+
+    record Fragment(String file, String anchor, String content) {}
+
+    record Pack(String name, Path dir, Map<String, String> header, List<Fragment> fragments) {
+        String description() { return header.getOrDefault("description", ""); }
+        List<String> requires() { String r = header.getOrDefault("requires", "").trim(); return r.isEmpty() ? List.of() : List.of(r.split("\\s+")); }
+        boolean hidden() { return header.getOrDefault("hidden", "false").equals("true"); }
+
+        /** Les fichiers de l'outil, en chemins relatifs au projet. */
+        List<Path> files() throws IOException {
+            try (Stream<Path> walk = Files.walk(dir)) {
+                return walk.filter(Files::isRegularFile).map(dir::relativize)
+                        .filter(p -> !p.toString().equals("feature.txt")).sorted().toList();
+            }
+        }
+    }
+
+    static Path featuresDir() {
+        return ROOT.resolve("features");
+    }
+
+    static Pack pack(String name) throws IOException {
+        Path dir = featuresDir().resolve(name);
+        if (!name.matches("[a-z0-9-]+") || !Files.isRegularFile(dir.resolve("feature.txt"))) {
+            fail("Outil inconnu « " + name + " ». Voir : ./hexa feature:list");
+        }
+        Map<String, String> header = new LinkedHashMap<>();
+        List<Fragment> fragments = new ArrayList<>();
+        String file = null, anchor = null;
+        StringBuilder content = new StringBuilder();
+        for (String line : Files.readAllLines(dir.resolve("feature.txt"))) {
+            if (line.startsWith("@@ ")) {
+                if (file != null) fragments.add(new Fragment(file, anchor, content.toString().stripTrailing() + "\n"));
+                String[] parts = line.substring(3).trim().split("\\s+");
+                file = parts[0];
+                anchor = parts[1];
+                content.setLength(0);
+            } else if (file != null) {
+                content.append(line).append('\n');
+            } else if (line.contains(":") && !line.startsWith("#")) {
+                header.put(line.substring(0, line.indexOf(':')).trim(), line.substring(line.indexOf(':') + 1).trim());
+            }
+        }
+        if (file != null) fragments.add(new Fragment(file, anchor, content.toString().stripTrailing() + "\n"));
+        return new Pack(name, dir, header, fragments);
+    }
+
+    static List<Pack> allPacks() throws IOException {
+        if (!Files.isDirectory(featuresDir())) return List.of();
+        List<Pack> packs = new ArrayList<>();
+        try (Stream<Path> dirs = Files.list(featuresDir())) {
+            for (Path d : dirs.filter(Files::isDirectory).sorted().toList()) packs.add(pack(d.getFileName().toString()));
+        }
+        return packs;
+    }
+
+    static boolean installed(Pack pack) throws IOException {
+        Fragment first = pack.fragments().get(0);
+        return Files.readString(ROOT.resolve(first.file())).contains("hexa:begin " + pack.name());
+    }
+
+    static Pack installedDatabase() throws IOException {
+        for (Pack p : allPacks()) if (p.name().startsWith("db-") && installed(p)) return p;
+        return null;
+    }
+
+    static int listFeatures() throws IOException {
+        System.out.println("\n  Outils (./hexa feature:add <outil>) :\n");
+        for (Pack p : allPacks()) {
+            if (p.hidden() || p.name().startsWith("db-")) continue;
+            System.out.printf("    %s %-10s %s%n", installed(p) ? "✓" : " ", p.name(), p.description());
+        }
+        Pack db = installedDatabase();
+        System.out.println("\n  Base de données : " + (db == null ? "aucune" : db.name().substring(3))
+                + "   (changer : ./hexa db:use " + String.join(" | ", DATABASES) + ")\n");
+        return 0;
+    }
+
+    static int addFeatures(List<String> names) throws IOException {
+        if (names.isEmpty()) fail("Usage : ./hexa feature:add <outil>…   Voir : ./hexa feature:list");
+        for (String name : names) {
+            if (name.startsWith("db-")) fail("Une base de données se choisit avec ./hexa db:use " + name.substring(3));
+            Pack pack = pack(name);
+            for (String required : pack.requires()) {
+                Pack r = pack(required);
+                if (!installed(r)) install(r);
+            }
+            if (installed(pack)) {
+                System.out.println("  « " + name + " » est déjà installé.");
+                continue;
+            }
+            install(pack);
+            if (pack.header().containsKey("next")) System.out.println("\n  " + pack.header().get("next"));
+        }
+        System.out.println("\n  Ensuite : ./hexa test");
+        return 0;
+    }
+
+    static void install(Pack pack) throws IOException {
+        System.out.println("\n  + " + pack.name() + " — " + pack.description());
+        for (Path file : pack.files()) {
+            Path target = ROOT.resolve(file);
+            if (Files.exists(target)) {
+                System.out.println("    = " + file + "  (déjà présent, gardé)");
+                continue;
+            }
+            Files.createDirectories(target.getParent());
+            Files.copy(pack.dir().resolve(file), target);
+            System.out.println("    + " + file);
+        }
+        for (Fragment f : pack.fragments()) {
+            Path target = ROOT.resolve(f.file());
+            String text = Files.readString(target);
+            Matcher anchor = Pattern.compile("(?m)^([ \\t]*).*hexa:anchor " + Pattern.quote(f.anchor()) + "\\b.*$").matcher(text);
+            if (!anchor.find()) fail(f.file() + " : repère « hexa:anchor " + f.anchor() + " » introuvable (outil " + pack.name() + ").");
+            String indent = anchor.group(1);
+            String[] marks = markers(f.file(), pack.name());
+            String block = indent + marks[0] + "\n" + substitute(f.content()) + indent + marks[1] + "\n";
+            Files.writeString(target, text.substring(0, anchor.start()) + block + text.substring(anchor.start()));
+            System.out.println("    ~ " + f.file());
+        }
+    }
+
+    static int removeFeatures(List<String> args) throws IOException {
+        boolean yes = args.contains("--yes");
+        List<String> names = args.stream().filter(a -> !a.equals("--yes")).toList();
+        if (names.isEmpty()) fail("Usage : ./hexa feature:remove <outil>… [--yes]");
+        for (String name : names) {
+            Pack pack = pack(name);
+            if (!installed(pack)) {
+                System.out.println("  « " + name + " » n'est pas installé.");
+                continue;
+            }
+            for (Pack other : allPacks()) {
+                if (other.requires().contains(name) && installed(other) && !names.contains(other.name())) {
+                    fail("« " + other.name() + " » utilise « " + name + " » : retirer d'abord " + other.name() + ".");
+                }
+            }
+            List<String> users = usagesOutside(pack);
+            if (!users.isEmpty()) {
+                fail("Votre code utilise encore « " + name + " » — rien n'a été retiré :\n  " + String.join("\n  ", users));
+            }
+            List<Path> present = new ArrayList<>();
+            for (Path f : pack.files()) if (Files.exists(ROOT.resolve(f))) present.add(f);
+            System.out.println("\n  « " + name + " » : " + present.size() + " fichiers supprimés, configuration retirée de "
+                    + pack.fragments().stream().map(Fragment::file).distinct().collect(Collectors.joining(", ")));
+            present.forEach(f -> System.out.println("    - " + f));
+            if (!yes && !yes("Confirmer", false)) {
+                System.out.println("Abandon : rien n'a été modifié.");
+                return 0;
+            }
+            uninstall(pack);
+            // Un outil interne (redis) part avec le dernier outil qui s'en servait.
+            for (String required : pack.requires()) {
+                Pack r = pack(required);
+                boolean stillUsed = false;
+                for (Pack other : allPacks()) if (other.requires().contains(required) && installed(other)) stillUsed = true;
+                if (r.hidden() && installed(r) && !stillUsed) uninstall(r);
+            }
+        }
+        System.out.println("\n  Ensuite : ./hexa test");
+        return 0;
+    }
+
+    static void uninstall(Pack pack) throws IOException {
+        for (Path file : pack.files()) {
+            Path target = ROOT.resolve(file);
+            if (!Files.exists(target)) continue;
+            Files.delete(target);
+            Path stop = sourceRootOf(target);
+            deleteEmptyParents(target.getParent(), stop);
+        }
+        for (String file : pack.fragments().stream().map(Fragment::file).distinct().toList()) {
+            Path target = ROOT.resolve(file);
+            String[] marks = markers(file, pack.name());
+            Pattern block = Pattern.compile("(?ms)^[ \\t]*" + Pattern.quote(marks[0]) + "\\n.*?^[ \\t]*" + Pattern.quote(marks[1]) + "\\n");
+            Files.writeString(target, block.matcher(Files.readString(target)).replaceAll(""));
+        }
+    }
+
+    /** Le dossier à ne pas supprimer en remontant : la racine des sources (…/java) ou des ressources, sinon le projet. */
+    static Path sourceRootOf(Path file) {
+        for (Path p = file.getParent(); p != null && p.startsWith(ROOT); p = p.getParent()) {
+            String n = p.getFileName().toString();
+            if (n.equals("java") || n.equals("resources")) return p;
+        }
+        return ROOT;
+    }
+
+    /** Les fichiers du projet (hors outil) qui importent une classe de l'outil. */
+    static List<String> usagesOutside(Pack pack) throws IOException {
+        Set<String> own = new java.util.HashSet<>();
+        List<String> classes = new ArrayList<>();
+        for (Path f : pack.files()) {
+            own.add(f.toString());
+            if (!f.toString().endsWith(".java")) continue;
+            Path target = ROOT.resolve(f);
+            if (!Files.exists(target)) continue;
+            Matcher m = Pattern.compile("(?m)^package ([\\w.]+);").matcher(Files.readString(target));
+            if (m.find()) classes.add(m.group(1) + "." + f.getFileName().toString().replace(".java", ""));
+        }
+        List<String> users = new ArrayList<>();
+        for (String module : List.of("domain", "application", "infrastructure", "launcher")) {
+            Path src = ROOT.resolve(module + "/src");
+            if (!Files.isDirectory(src)) continue;
+            try (Stream<Path> walk = Files.walk(src)) {
+                for (Path f : walk.filter(p -> p.toString().endsWith(".java")).toList()) {
+                    String rel = ROOT.relativize(f).toString();
+                    if (own.contains(rel)) continue;
+                    String code = Files.readString(f);
+                    for (String c : classes) {
+                        if (code.contains("import " + c + ";")) {
+                            users.add(rel + "  (" + c.substring(c.lastIndexOf('.') + 1) + ")");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return users;
+    }
+
+    static String[] markers(String file, String name) {
+        return file.endsWith(".yaml") || file.endsWith(".yml")
+                ? new String[]{"# hexa:begin " + name, "# hexa:end " + name}
+                : new String[]{"<!-- hexa:begin " + name + " -->", "<!-- hexa:end " + name + " -->"};
+    }
+
+    static String substitute(String text) throws IOException {
+        String rootPom = Files.readString(ROOT.resolve("pom.xml"));
+        String artifact = tag(rootPom.substring(rootPom.indexOf("</parent>")), "artifactId");
+        return text.replace("{{artifact}}", artifact).replace("{{database}}", artifact.replace('-', '_'));
+    }
+
+    // ---------------------------------------------------------------------------------------------- db:use
+
+    static int useDatabase(List<String> args) throws IOException {
+        Pack current = installedDatabase();
+        String currentName = current == null ? "aucune" : current.name().substring(3);
+        if (args.size() != 1 || !DATABASES.contains(args.get(0))) {
+            System.out.println("Usage : ./hexa db:use <" + String.join(" | ", DATABASES) + ">   (actuelle : " + currentName + ")");
+            return args.isEmpty() ? 0 : 1;
+        }
+        String wanted = args.get(0);
+        if (wanted.equals(currentName)) {
+            System.out.println("La base est déjà " + wanted + " : rien à faire.");
+            return 0;
+        }
+        if (current != null) uninstall(current);
+        Pack pack = pack("db-" + wanted);
+        install(pack);
+        System.out.println("\n  Base : " + currentName + " → " + wanted);
+        if (pack.header().containsKey("next")) System.out.println("  " + pack.header().get("next"));
+        warnAboutLiteralTypes();
+        System.out.println("\n  Ensuite : ./hexa test   (les tests fonctionnels tournent sur H2 ; DatabaseSchemaTest vérifie la vraie base si Docker est là)");
+        return 0;
+    }
+
+    /** Une migration écrite avec des types propres à une base (UUID, TIMESTAMP WITH TIME ZONE…) ne passera pas ailleurs. */
+    static void warnAboutLiteralTypes() throws IOException {
+        Path dir = ROOT.resolve("launcher/src/main/resources/db/migration");
+        if (!Files.isDirectory(dir)) return;
+        Pattern literal = Pattern.compile("(?i)\\b(UUID|WITH TIME ZONE|BOOLEAN|DOUBLE PRECISION|BIGINT)\\b");
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path f : files.filter(p -> p.toString().endsWith(".sql")).sorted().toList()) {
+                String sql = Files.readString(f).replaceAll("(?m)--.*$", "").replaceAll("\\$\\{\\w+}", "");
+                if (literal.matcher(sql).find()) {
+                    System.out.println("  ⚠️  " + f.getFileName() + " contient des types propres à une base : préférer ${uuid}, ${instant}, "
+                            + "${boolean}, ${double}, ${bigint}, ${integer} (docs/OUTILS.md, migrations).");
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------- migration:create
 
     static int createMigration(List<String> args) throws IOException {
@@ -254,8 +576,9 @@ public class Hexa {
         Path file = dir.resolve("V" + version + "__" + args.get(0) + ".sql");
         Files.writeString(file, """
                 -- Une migration appliquée ne se modifie plus : en ajouter une nouvelle (ADR-0005).
-                -- SQL portable H2 ⇄ PostgreSQL : identifiants entre guillemets, en minuscules.
-                -- Nouvelle table : colonnes "created_at", "updated_at", "deleted_at" TIMESTAMP(6) WITH TIME ZONE (ADR-0009).
+                -- Valable sur toutes les bases (./hexa db:use) : identifiants entre guillemets, en minuscules ; types communs
+                -- (VARCHAR(n), NUMERIC(p, s), DATE) ou ${uuid} ${instant} ${boolean} ${double} ${bigint} ${integer}.
+                -- Nouvelle table : "created_at", "updated_at", "deleted_at" ${instant} (ADR-0009).
 
                 """);
         System.out.println("  + " + ROOT.relativize(file));

@@ -5,23 +5,35 @@ dans le domaine (ce que votre service appelle), un ou plusieurs **adaptateurs** 
 technologie derrière), choisis par une propriété `app.<outil>.driver`. Votre code métier ne change pas quand
 on change de technologie. → [ADR-0007](adr/0007-outils-a-drivers.md)
 
-| Outil | Port (domaine) | Drivers (infrastructure) | Propriété |
-| --- | --- | --- | --- |
-| [Erreurs](#1-erreurs--exceptions-métier-et-controller-advice) | `exception/*` | `ApiExceptionHandler` (application) | — |
-| [Pagination](#2-pagination) | `model/PageQuery`, `model/Page` | `PageResponse` (application) | — |
-| [CRUD](#3-crud--crudpersistenceport-et-jpacrudadapter), [transactions](#transactions--transactionport) | `port/spi/CrudPersistencePort`, `port/spi/TransactionPort` | `JpaCrudAdapter`, `SpringTransactionAdapter` | `spring.datasource.*` |
-| [Stockage d'objets](#4-stockage-dobjets--objectstorageport) | `port/spi/ObjectStoragePort` | `local` (disque), `s3` (AWS S3, MinIO, RustFS, R2…) | `app.storage.driver` |
-| [Upload de fichiers](#5-upload-de-fichiers--fileserviceport) | `port/api/FileServicePort`, `model/UploadPolicy` | `FileController` (application) | — |
-| [Cache](#6-cache--cacheport-façon-bentocache) | `port/spi/CachePort` | `memory`, `redis` (+ L1 mémoire + bus) | `app.cache.driver` |
-| [Verrous](#7-verrous--lockport) | `port/spi/LockPort` | `memory`, `redis` | `app.lock.driver` |
-| [Messages](#8-messages--messagepublisherport-et-messagehandler) | `port/spi/MessagePublisherPort`, `port/api/MessageHandler` | `memory`, `rabbitmq` | `app.messaging.driver` |
-| [Migrations](#9-migrations-sql-flyway) | — | Flyway (`db/migration/*.sql`) | — |
-| [Doc d'API](API-DOC.md) | — | springdoc + Scalar, nourris par la Javadoc | `springdoc.*`, `scalar.*` |
-| Santé | `port/spi/HealthProbePort` | une sonde par driver actif | — |
+**Le socle reste léger** : erreurs, pagination, CRUD, transactions, migrations, doc d'API et santé sont toujours là.
+Le stockage, le cache, les verrous et les messages **ne sont pas installés** : chacun s'ajoute (et se retire) par
+une commande, avec son code, ses dépendances Maven, sa configuration et son service Docker de dev.
+→ [ADR-0010](adr/0010-outils-optionnels-et-bases-interchangeables.md)
 
-Par défaut **tout est en mémoire / sur disque** : l'API démarre sans rien installer. Pour essayer les vrais
-services : `docker compose -f compose.dev.yaml up -d` (Redis, RabbitMQ, RustFS), puis changer les drivers dans
-`application.yaml` (ou par variables d'environnement, ex. `APP_CACHE_DRIVER=redis`).
+```bash
+./hexa feature:list                       # disponibles / installés
+./hexa feature:add storage cache          # ajoute le code (features/<outil>/), les dépendances, application.yaml, compose
+./hexa feature:remove cache               # retire tout — refusé si votre code utilise encore CachePort
+./hexa db:use postgres                    # change de base de données, à tout moment
+```
+
+| Outil | Port (domaine) | Drivers (infrastructure) | Propriété | Installation |
+| --- | --- | --- | --- | --- |
+| [Erreurs](#1-erreurs--exceptions-métier-et-controller-advice) | `exception/*` | `ApiExceptionHandler` (application) | — | socle |
+| [Pagination](#2-pagination) | `model/PageQuery`, `model/Page` | `PageResponse` (application) | — | socle |
+| [CRUD](#3-crud--crudpersistenceport-et-jpacrudadapter), [transactions](#transactions--transactionport) | `port/spi/CrudPersistencePort`, `port/spi/TransactionPort` | `JpaCrudAdapter`, `SpringTransactionAdapter` | `spring.datasource.*` | socle |
+| [Stockage d'objets](#4-stockage-dobjets--objectstorageport) | `port/spi/ObjectStoragePort` | `local` (disque), `s3` (AWS S3, MinIO, RustFS, R2…) | `app.storage.driver` | `feature:add storage` |
+| [Upload de fichiers](#5-upload-de-fichiers--fileserviceport) | `port/api/FileServicePort`, `model/UploadPolicy` | `FileController` (application) | — | `feature:add storage` |
+| [Cache](#6-cache--cacheport-façon-bentocache) | `port/spi/CachePort` | `memory`, `redis` (+ L1 mémoire + bus) | `app.cache.driver` | `feature:add cache` |
+| [Verrous](#7-verrous--lockport) | `port/spi/LockPort` | `memory`, `redis` | `app.lock.driver` | `feature:add lock` |
+| [Messages](#8-messages--messagepublisherport-et-messagehandler) | `port/spi/MessagePublisherPort`, `port/api/MessageHandler` | `memory`, `rabbitmq` | `app.messaging.driver` | `feature:add messaging` |
+| [Migrations](#9-migrations-sql-flyway) | — | Flyway (`db/migration/*.sql`) | — | socle |
+| [Doc d'API](API-DOC.md) | — | springdoc + Scalar, nourris par la Javadoc | `springdoc.*`, `scalar.*` | socle |
+| Santé | `port/spi/HealthProbePort` | une sonde par driver actif | — | socle |
+
+Un outil ajouté démarre sur son driver **en mémoire / sur disque** : rien à installer. Pour le vrai service :
+`docker compose -f compose.dev.yaml up -d` (l'outil y a ajouté le sien : Redis, RabbitMQ, RustFS), puis changer
+le driver dans `application.yaml` (ou par variable d'environnement, ex. `APP_CACHE_DRIVER=redis`).
 
 ## 1. Erreurs : exceptions métier et controller advice
 
@@ -134,6 +146,8 @@ public Transfer transfer(UUID from, UUID to, BigDecimal amount) {
 
 ## 4. Stockage d'objets : `ObjectStoragePort`
 
+> Outil optionnel : `./hexa feature:add storage`.
+
 **Une seule API pour manipuler des fichiers, où qu'ils soient** : disque local, AWS S3, MinIO, RustFS,
 Cloudflare R2, Scaleway… (tout ce qui parle le protocole S3). On l'injecte dans un service :
 
@@ -170,6 +184,8 @@ Le même jeu de tests (`ObjectStorageContractTest`) tourne contre le disque **et
 une classe `implements ObjectStoragePort` + une sous-classe de ce test.
 
 ## 5. Upload de fichiers : `FileServicePort`
+
+> Outil optionnel : `./hexa feature:add storage`.
 
 Recevoir un fichier d'un client **en sécurité**, puis le stocker via `ObjectStoragePort` (donc en local ou sur
 S3 selon le driver).
@@ -211,6 +227,8 @@ FileServicePort avatarFiles(ObjectStoragePort storage) {
 
 ## 6. Cache : `CachePort` (façon BentoCache)
 
+> Outil optionnel : `./hexa feature:add cache`.
+
 Un cache **multi-niveaux** inspiré de [BentoCache](https://bentocache.dev) :
 
 ```java
@@ -247,6 +265,8 @@ flowchart LR
 
 ## 7. Verrous : `LockPort`
 
+> Outil optionnel : `./hexa feature:add lock`.
+
 Empêcher deux exécutions simultanées d'une même opération (un job planifié sur 3 instances, un paiement
 traité deux fois) :
 
@@ -268,6 +288,8 @@ locks.withLock("payment:" + id, Duration.ofSeconds(30), Duration.ofSeconds(2), (
 - Driver `memory` (défaut) : limité à une instance. Driver `redis` : partagé (`SET NX PX` + script Lua).
 
 ## 8. Messages : `MessagePublisherPort` et `MessageHandler`
+
+> Outil optionnel : `./hexa feature:add messaging`.
 
 Publier un événement, et y réagir — dans ce service ou dans un autre.
 
@@ -306,10 +328,41 @@ ALTER TABLE "users" ADD COLUMN "phone" VARCHAR(32);
 - Nom : `V<yyyyMMddHHmmss>__<description>.sql` (horodatage : pas de collision entre branches).
 - **Une migration appliquée ne se modifie jamais** (Flyway détecte le changement de checksum et refuse de
   démarrer) : on en ajoute une nouvelle.
-- SQL portable H2 ⇄ PostgreSQL : H2 tourne en mode PostgreSQL. Identifiants entre guillemets, en minuscules.
+- **Une migration sert sur toutes les bases** : identifiants entre guillemets et en minuscules, types communs
+  (`VARCHAR(n)`, `NUMERIC(p, s)`, `DATE`) ou variables `${uuid}`, `${instant}`, `${boolean}`, `${double}`,
+  `${bigint}`, `${integer}` que `DatabaseConfiguration` remplace par le type de la base connectée (table complète :
+  [db/migration/README.md](../launcher/src/main/resources/db/migration/README.md)).
 - Le [générateur](GENERATEUR.md) écrit la migration `CREATE TABLE` de chaque module ; pour les autres :
   `./hexa migration:create add_phone_to_users` crée le fichier vide, correctement horodaté.
 
-**Passer à PostgreSQL** : dans `launcher/pom.xml`, ajouter `org.postgresql:postgresql` (runtime) et
-`org.flywaydb:flyway-database-postgresql` ; dans `application.yaml`, remplacer `spring.datasource.url` (+
-`username`, `password`). Les migrations ne changent pas.
+```sql
+-- V20261208150000__create_invoices.sql
+CREATE TABLE "invoices" ("id" ${uuid} PRIMARY KEY, "paid" ${boolean} NOT NULL, "created_at" ${instant});
+```
+
+### Changer de base de données
+
+```bash
+./hexa db:use postgres     # h2 | postgres | mysql | mariadb | sqlite | oracle | sqlserver
+docker compose -f compose.dev.yaml up -d postgres
+./hexa dev
+```
+
+`db:use` remplace le pilote JDBC et le module Flyway (`launcher/pom.xml`), l'URL de connexion (`application.yaml`,
+surchargeable par `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`), le service de dev (`compose.dev.yaml`), et ajoute
+`DatabaseSchemaTest` : migrations et entités vérifiées **sur la vraie base** (Testcontainers ; ignoré sans Docker).
+Les tests fonctionnels, eux, tournent toujours sur H2 en mémoire (`src/test/resources/config/application.yaml`).
+
+| Base | Pilote | Base locale (compose) | Remarques |
+| --- | --- | --- | --- |
+| `h2` (défaut) | H2 en mémoire | — | Aucune installation ; données perdues à l'arrêt ; console `/h2-console` |
+| `postgres` | `org.postgresql:postgresql` | `postgres:17-alpine` | Index unique partiel possible (`WHERE "deleted_at" IS NULL`) |
+| `mysql` | `com.mysql:mysql-connector-j` | `mysql:8.4` | Flyway passe en `ANSI_QUOTES` pour les noms entre guillemets |
+| `mariadb` | `org.mariadb.jdbc:mariadb-java-client` | `mariadb:11.4` | Idem MySQL ; UUID natif |
+| `sqlite` | `org.xerial:sqlite-jdbc` + dialecte communautaire | — (fichier `<projet>.db`) | Un seul écrivain à la fois ; pour petits volumes |
+| `oracle` | `com.oracle.database.jdbc:ojdbc11` | `gvenzl/oracle-free:23-slim-faststart` | Oracle 23ai (BOOLEAN natif) ; image de 6,5 Go, premier démarrage lent |
+| `sqlserver` | `com.microsoft.sqlserver:mssql-jdbc` | `mssql/server:2022-latest` | Base `master` en dev : créer une base dédiée en vrai ; image de 2,2 Go |
+
+⚠️ Changer de base ne **migre pas les données** : c'est un changement de configuration, fait tôt dans un projet
+(ou avec un vrai outil de migration de données). Une requête SQL native écrite pour une base peut ne pas passer
+sur une autre.

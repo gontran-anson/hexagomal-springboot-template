@@ -27,6 +27,11 @@ Java pur, ports SPI reçus par le constructeur.
 Une classe technique de `infrastructure/…/adapter/` qui **implémente un port SPI** avec une technologie
 (`UserJpaAdapter`, `S3ObjectStorage`, `RedisLock`). Le contrôleur est l'adaptateur **entrant** (module `application`).
 
+**Outil** :
+Une brique technique optionnelle (stockage, cache, verrous, messages, ou une base de données) rangée dans
+`features/<outil>/`, ajoutée au projet par `./hexa feature:add` (base : `./hexa db:use`) et retirée par `feature:remove`.
+_Éviter_ : « plugin », « module » (un module est une fonctionnalité métier générée).
+
 **Driver** :
 Le choix de l'adaptateur d'un outil commun, par configuration : `app.storage.driver: s3`, `app.cache.driver: redis`… (ADR-0007).
 

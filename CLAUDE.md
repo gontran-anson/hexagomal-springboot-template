@@ -8,7 +8,7 @@ Lire avant de coder : `docs/ARCHITECTURE.md` (règles + « Ajouter une fonctionn
 
 - Nouveau modèle avec CRUD → `./hexa module:create <Modèle> <champ:Type>...` d'abord (référence :
   `author:User`), puis modifier le code généré. Ne pas écrire un CRUD à la main. Retirer : `./hexa module:remove <Modèle>`.
-  Toutes les commandes : `./hexa` (init, module:*, migration:create, repo:set, dev, test).
+  Toutes les commandes : `./hexa` (init, module:*, feature:*, db:use, migration:create, repo:set, dev, test).
 - Après toute modification du générateur ou des classes communes qu'il utilise : `./hexa generator:verify`.
 - `domain/pom.xml` n'a **aucune** dépendance compile. Jamais Spring, JPA, Jackson ni Lombok dans le domaine.
 - Port API = ce que le contrôleur appelle : une interface par ressource `domain/…/<feature>/port/api/<Res>ServicePort`,
@@ -18,6 +18,9 @@ Lire avant de coder : `docs/ARCHITECTURE.md` (règles + « Ajouter une fonctionn
   `CrudPersistencePort`), implémentée par un adaptateur dans `infrastructure/…/<feature>/adapter/` (persistance :
   étendre `JpaCrudAdapter`, entité qui étend `AuditableEntity`). Suppression logique partout (ADR-0009) : toute table a
   `deleted_at` ; requête native → ajouter `deleted_at IS NULL` ; unicité → index partiel `WHERE deleted_at IS NULL`.
+- Outils optionnels (ADR-0010) : stockage, cache, verrous, messages ne sont là qu'après `./hexa feature:add <outil>`
+  (`./hexa feature:list`). Base de données : `./hexa db:use <base>`, jamais à la main dans le pom/yaml. Ne pas éditer
+  les blocs `hexa:begin`/`hexa:end` ; après une modification de `features/` : `./hexa features:verify`.
 - Fichiers, cache, verrous, messages, transactions : injecter `ObjectStoragePort`, `FileServicePort`, `CachePort`,
   `LockPort`, `MessagePublisherPort`, `TransactionPort` (handlers : `@Bean MessageHandler`). Ne pas utiliser S3Client, RedisTemplate ni
   RabbitTemplate hors de `common/adapter` ; technologie choisie par `app.<outil>.driver` (ADR-0007, docs/OUTILS.md).
@@ -35,7 +38,9 @@ Lire avant de coder : `docs/ARCHITECTURE.md` (règles + « Ajouter une fonctionn
 - Tout changement de schéma = une **nouvelle** migration (`./hexa migration:create <description>`)
   `launcher/src/main/resources/db/migration/V<yyyyMMddHHmmss>__x.sql`
   (ADR-0005). Ne jamais modifier une migration existante ni repasser `ddl-auto` à autre chose que `validate`.
+  SQL valable sur toutes les bases : identifiants `"entre_guillemets"` en minuscules, types `VARCHAR(n)`,
+  `NUMERIC(p, s)`, `DATE` ou `${uuid}` `${instant}` `${boolean}` `${double}` `${bigint}` `${integer}`.
 - Une référence entre modèles = un `UUID xxxId` + clé étrangère, jamais un objet ou un `@ManyToOne` entre fonctionnalités.
-- Toute nouvelle méthode de service a son test unitaire (fakes : `InMemoryCrudPersistence`, `InMemoryObjectStorage`, pas de mocks) ;
+- Toute nouvelle méthode de service a son test unitaire (fakes : `InMemoryCrudPersistence`, `InMemoryObjectStorage` avec l'outil storage, pas de mocks) ;
   tout nouvel endpoint son test fonctionnel (`extends FunctionalTest`).
 - `./mvnw verify` doit passer (inclut `ArchitectureTest`). Si une règle ArchUnit casse, corriger le code, pas la règle.

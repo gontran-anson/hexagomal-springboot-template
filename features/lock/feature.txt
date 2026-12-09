@@ -1,0 +1,6 @@
+description: Verrous (LockPort) : en mémoire (une instance) ou distribués sur Redis.
+requires: redis
+next: Driver : app.lock.driver (memory | redis). Injecter LockPort. Doc : docs/OUTILS.md, §7.
+@@ launcher/src/main/resources/application.yaml app
+  lock:
+    driver: memory           # memory (une instance) | redis (verrou partagé entre instances)

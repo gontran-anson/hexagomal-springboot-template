@@ -79,20 +79,16 @@ Dans chaque module, on range **par fonctionnalité métier**, puis par rôle. Un
 
 ```
 domain/         common/model/       HealthReport, Uptime, Page, PageQuery, UploadedFile, ObjectInfo…  ← données (records)
-                common/port/api/    MonitoringServicePort, FileServicePort, MessageHandler             ← appelés par les contrôleurs
-                common/port/spi/    HealthProbePort, CrudPersistencePort, ObjectStoragePort,
-                                    CachePort, LockPort, MessagePublisherPort, TransactionPort          ← appelés par le domaine
-                common/service/     MonitoringService, FileService                                     ← implémentent les ports API
+                common/port/api/    MonitoringServicePort                                              ← appelés par les contrôleurs
+                common/port/spi/    HealthProbePort, CrudPersistencePort, TransactionPort              ← appelés par le domaine
+                common/service/     MonitoringService                                                  ← implémentent les ports API
                 common/exception/   NotFoundException, ConflictException, BusinessRuleException
-application/    common/controller/  MonitoringController, FileController                               ← 1 contrôleur par ressource
+application/    common/controller/  MonitoringController                                               ← 1 contrôleur par ressource
                                     ApiExceptionHandler, PageResponse                                  ← communs à toute l'API
 infrastructure/ common/adapter/     persistence/  JpaCrudAdapter, AuditableEntity, SpringTransactionAdapter ← implémentent les ports SPI
-                                    storage/      LocalObjectStorage, S3ObjectStorage
-                                    cache/        TieredCache (mémoire + Redis)
-                                    lock/         InMemoryLock, RedisLock
-                                    messaging/    InMemoryMessageBus, RabbitMessagePublisher
-                                    redis/        écoute pub/sub et sonde partagées par cache et verrous
-launcher/       ApiApplication.java, common/CommonConfiguration.java                                   ← câble les services
+features/       storage/ cache/ lock/ messaging/ redis/   outils optionnels, même arborescence    ← ./hexa feature:add
+                db-h2/ db-postgres/ db-mysql/ …           une base par dossier                   ← ./hexa db:use
+launcher/       ApiApplication.java, common/CommonConfiguration.java, common/DatabaseConfiguration.java                                   ← câble les services
                 common/OpenApiConfiguration.java                                                       ← doc d'API (/docs)
                 resources/db/migration/V*.sql                                                          ← le schéma SQL (Flyway)
 ```
@@ -154,8 +150,9 @@ rend testable de façon déterministe (voir `MonitoringService`).
 
 **Ce que le domaine demande à l'extérieur**, dans le langage du métier (`OrderPersistencePort.save(order)`),
 jamais dans celui de la technique (`JpaRepository`, `ResultSet`, `S3Client`). `common` en fournit des
-génériques prêts à l'emploi : persistance (`CrudPersistencePort`), fichiers (`ObjectStoragePort`), cache
-(`CachePort`), verrous (`LockPort`), messages (`MessagePublisherPort`), sondes (`HealthProbePort`).
+génériques prêts à l'emploi : persistance (`CrudPersistencePort`), sondes (`HealthProbePort`), et, une fois
+l'outil ajouté (`./hexa feature:add`), fichiers (`ObjectStoragePort`), cache (`CachePort`), verrous (`LockPort`),
+messages (`MessagePublisherPort`).
 
 ### Contrôleur — `application/…/controller/`
 
@@ -291,7 +288,7 @@ métier d'abord, la technique ensuite. Exemple : annuler une commande.
    des fakes (`InMemoryCrudPersistence`, `InMemoryObjectStorage`…), sans mock.
 4. **Port SPI** — seulement si le service a besoin de quelque chose de **nouveau** dehors : une méthode sur
    `OrderPersistencePort`, ou un nouveau port. Les outils de `common` (`CachePort`, `LockPort`,
-   `MessagePublisherPort`, `ObjectStoragePort`) s'injectent directement : ils sont déjà implémentés.
+   `MessagePublisherPort`, `ObjectStoragePort`) s'injectent directement une fois ajoutés (`./hexa feature:add`).
 5. **Adaptateur** — `infrastructure/…/order/adapter/`, seulement pour un port SPI nouveau ou modifié.
    Nouvelle table ou colonne → **une nouvelle migration** `V<yyyyMMddHHmmss>__<description>.sql`.
 6. **Câblage** — si le constructeur du service a changé, adapter le `@Bean` dans `OrderConfiguration`.

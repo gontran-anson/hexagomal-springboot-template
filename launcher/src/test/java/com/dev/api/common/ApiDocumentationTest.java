@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * La doc d'API (/docs) est nourrie par la Javadoc des contrôleurs : chaque test vérifie un maillon de la chaîne
  * Javadoc → spec OpenAPI. S'il casse, la page Scalar s'appauvrit sans que rien d'autre ne le signale.
+ * Paramètres, erreurs déclarées, 201 + Location, 413 : vérifiés sur /files par FilesDocumentationTest (outil storage).
  */
 class ApiDocumentationTest extends FunctionalTest {
 
@@ -27,26 +28,15 @@ class ApiDocumentationTest extends FunctionalTest {
     }
 
     @Test
-    void method_javadoc_feeds_title_description_parameters_and_responses() {
-        JsonNode download = spec.at("/paths/~1files~1{key}/get");
+    void method_javadoc_feeds_title_and_markdown_description() {
+        JsonNode health = spec.at("/paths/~1health/get");
 
-        assertThat(download.get("summary").asString()).isEqualTo("Télécharger un fichier");
-        assertThat(download.get("description").asString())
-                .as("Markdown, without the title repeated").startsWith("Le type renvoyé").doesNotContain("<code>");
-        assertThat(download.at("/parameters/0/description").asString()).isEqualTo("la clé rendue à l'envoi");
-        assertThat(download.at("/parameters/0/example").asString()).isEqualTo("uploads/3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10.png");
-        assertThat(download.at("/responses/200/content").propertyNames()).containsExactly("application/octet-stream");
-        assertThat(download.at("/responses/200/headers/X-Content-Type-Options/description").asString()).contains("nosniff");
-        assertThat(download.at("/tags/0").asString()).isEqualTo("File");
-    }
-
-    @Test
-    void declared_exceptions_become_documented_errors_with_an_example() {
-        JsonNode notFound = spec.at("/paths/~1files~1{key}/get/responses/404");
-
-        assertThat(notFound.get("description").asString()).isEqualTo("aucun fichier sous cette clé");
-        assertThat(notFound.at("/content/application~1problem+json/example/status").asInt()).isEqualTo(404);
-        assertThat(notFound.at("/content/application~1problem+json/example/detail").asString()).isEqualTo("aucun fichier sous cette clé");
+        assertThat(health.get("summary").asString()).isEqualTo("Vérifier que le service peut servir");
+        assertThat(health.get("description").asString())
+                .as("Markdown, without the title repeated").startsWith("Interroge en parallèle").contains("**200**")
+                .doesNotContain("<b>");
+        assertThat(health.at("/responses/200/description").asString()).isEqualTo("toutes les dépendances répondent");
+        assertThat(health.at("/tags/0").asString()).isEqualTo("Monitoring");
     }
 
     @Test
@@ -54,9 +44,6 @@ class ApiDocumentationTest extends FunctionalTest {
         JsonNode paths = spec.get("paths");
 
         assertThat(paths.at("/~1ping/get/responses").propertyNames()).containsExactlyInAnyOrder("200", "500");
-        assertThat(paths.at("/~1files/post/responses").propertyNames())
-                .contains("201", "413", "422", "500").doesNotContain("404");
-        assertThat(paths.at("/~1files/post/responses/201/headers").propertyNames()).contains("Location");
         assertThat(paths.has("/docs")).as("Scalar's own endpoints stay out of the spec").isFalse();
     }
 

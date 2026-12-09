@@ -1,0 +1,19 @@
+description: H2 en mémoire (aucune installation ; données perdues à l'arrêt).
+@@ launcher/pom.xml database
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-h2console</artifactId>
+		</dependency>
+@@ launcher/src/main/resources/application.yaml database
+  datasource:
+    # H2 en mémoire : aucune installation. Les données disparaissent à l'arrêt.
+    url: jdbc:h2:mem:{{artifact}};MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+  h2:
+    # Console SQL sur /h2-console (URL JDBC ci-dessus, user sa) — dev uniquement.
+    console:
+      enabled: true

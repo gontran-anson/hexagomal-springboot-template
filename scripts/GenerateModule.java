@@ -39,18 +39,18 @@ public class GenerateModule {
     static final Map<String, Type> TYPES = new LinkedHashMap<>();
     static {
         TYPES.put("String", new Type(null, "NotBlank", "\"example\"", "\"example\"", "VARCHAR(255)"));
-        TYPES.put("Integer", new Type(null, "NotNull", "42", "42", "INTEGER"));
-        TYPES.put("Long", new Type(null, "NotNull", "42L", "42", "BIGINT"));
-        TYPES.put("Double", new Type(null, "NotNull", "4.2", "4.2", "DOUBLE PRECISION"));
-        TYPES.put("Boolean", new Type(null, "NotNull", "true", "true", "BOOLEAN"));
+        TYPES.put("Integer", new Type(null, "NotNull", "42", "42", "${integer}"));
+        TYPES.put("Long", new Type(null, "NotNull", "42L", "42", "${bigint}"));
+        TYPES.put("Double", new Type(null, "NotNull", "4.2", "4.2", "${double}"));
+        TYPES.put("Boolean", new Type(null, "NotNull", "true", "true", "${boolean}"));
         TYPES.put("BigDecimal", new Type("java.math.BigDecimal", "NotNull", "new BigDecimal(\"9.99\")", "9.99", "NUMERIC(38, 2)"));
         TYPES.put("LocalDate", new Type("java.time.LocalDate", "NotNull", "LocalDate.parse(\"2026-01-31\")", "\"2026-01-31\"", "DATE"));
-        TYPES.put("Instant", new Type("java.time.Instant", "NotNull", "Instant.parse(\"2026-01-31T10:00:00Z\")", "\"2026-01-31T10:00:00Z\"", "TIMESTAMP(6) WITH TIME ZONE"));
-        TYPES.put("UUID", new Type("java.util.UUID", "NotNull", "UUID.fromString(\"00000000-0000-0000-0000-000000000001\")", "\"00000000-0000-0000-0000-000000000001\"", "UUID"));
+        TYPES.put("Instant", new Type("java.time.Instant", "NotNull", "Instant.parse(\"2026-01-31T10:00:00Z\")", "\"2026-01-31T10:00:00Z\"", "${instant}"));
+        TYPES.put("UUID", new Type("java.util.UUID", "NotNull", "UUID.fromString(\"00000000-0000-0000-0000-000000000001\")", "\"00000000-0000-0000-0000-000000000001\"", "${uuid}"));
     }
 
     /** Une référence vers un autre modèle : un UUID côté Java, une clé étrangère côté SQL. */
-    static final Type REFERENCE = new Type("java.util.UUID", "NotNull", "KNOWN_REFERENCE", "\"%s\"", "UUID");
+    static final Type REFERENCE = new Type("java.util.UUID", "NotNull", "KNOWN_REFERENCE", "\"%s\"", "${uuid}");
 
     static final Set<String> RESERVED = Set.of("id", "abstract", "assert", "boolean", "break", "byte", "case", "catch",
             "char", "class", "const", "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally",
@@ -565,16 +565,17 @@ public class GenerateModule {
 
     String migration() {
         List<String> columns = new ArrayList<>();
-        columns.add("\"id\" UUID PRIMARY KEY");
+        columns.add("\"id\" ${uuid} PRIMARY KEY");
         for (Field f : fields) {
             columns.add("\"" + f.column() + "\" " + f.t().sql() + " NOT NULL"
                     + (f.ref() != null ? " REFERENCES \"" + f.refTable() + "\" (\"id\")" : ""));
         }
-        columns.add("\"created_at\" TIMESTAMP(6) WITH TIME ZONE");
-        columns.add("\"updated_at\" TIMESTAMP(6) WITH TIME ZONE");
-        columns.add("\"deleted_at\" TIMESTAMP(6) WITH TIME ZONE");   // suppression logique (AuditableEntity)
+        columns.add("\"created_at\" ${instant}");
+        columns.add("\"updated_at\" ${instant}");
+        columns.add("\"deleted_at\" ${instant}");   // suppression logique (AuditableEntity)
 
-        StringBuilder sql = new StringBuilder("-- Module " + model + " (généré). Une migration appliquée ne se modifie plus : en ajouter une nouvelle.\n");
+        StringBuilder sql = new StringBuilder("-- Module " + model + " (généré). Une migration appliquée ne se modifie plus : en ajouter une nouvelle.\n"
+                + "-- ${uuid}, ${instant}… : le type de la base connectée (DatabaseConfiguration) — la même migration sert partout.\n");
         sql.append("CREATE TABLE \"").append(vars.get("table")).append("\" (\n    ")
                 .append(String.join(",\n    ", columns)).append("\n);\n");
         // Toute clé étrangère est indexée : sinon chaque suppression du parent parcourt toute la table.

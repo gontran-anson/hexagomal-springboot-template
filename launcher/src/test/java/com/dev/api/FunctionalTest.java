@@ -18,11 +18,8 @@ import java.net.http.HttpResponse;
  * Tous les tests partagent le même contexte (donc la même base H2) : ne pas supposer une base vide.
  * Les helpers sont publics : un test peut préparer des données via un autre (ex. {@code UserCrudTest.createOne(this)}).
  */
-// Drivers figés en mémoire/local : les tests ne dépendent pas des services choisis dans application.yaml
-// (les vrais drivers sont testés dans infrastructure, avec Testcontainers).
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "app.storage.driver=local", "app.storage.local.root=target/test-storage",
-        "app.cache.driver=memory", "app.lock.driver=memory", "app.messaging.driver=memory"})
+// Base H2 et outils en mémoire : src/test/resources/config/application.yaml.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public abstract class FunctionalTest {
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();

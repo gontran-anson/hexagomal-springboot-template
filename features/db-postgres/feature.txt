@@ -1,0 +1,49 @@
+description: PostgreSQL.
+next: Base locale : docker compose -f compose.dev.yaml up -d postgres — puis ./hexa dev. En production : DB_URL, DB_USERNAME, DB_PASSWORD.
+@@ launcher/pom.xml database
+		<!-- Pilote JDBC -->
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-database-postgresql</artifactId>
+		</dependency>
+		<!-- Tests fonctionnels : sur H2 en mémoire (rapides, sans Docker) -->
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- DatabaseSchemaTest : migrations et entités vérifiées sur la vraie base (Docker requis, sinon ignoré) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-testcontainers</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
+@@ launcher/src/main/resources/application.yaml database
+  datasource:
+    # Surchargeable par variables d'environnement (DB_URL, DB_USERNAME, DB_PASSWORD). Base locale : compose.dev.yaml.
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/{{database}}}
+    username: ${DB_USERNAME:app}
+    password: ${DB_PASSWORD:app}
+@@ compose.dev.yaml services
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: {{database}}
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+    ports: ["5432:5432"]

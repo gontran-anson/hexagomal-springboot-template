@@ -23,54 +23,24 @@
 			<artifactId>spring-boot-starter-data-jpa</artifactId>
 		</dependency>
 
-		<!-- Cache L2, bus d'invalidation et verrous (app.cache.driver / app.lock.driver = redis) -->
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-data-redis</artifactId>
-		</dependency>
-		<!-- Cache L1 en mémoire -->
-		<dependency>
-			<groupId>com.github.ben-manes.caffeine</groupId>
-			<artifactId>caffeine</artifactId>
-		</dependency>
-		<!-- Messagerie (app.messaging.driver = rabbitmq) -->
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-rabbitmq</artifactId>
-		</dependency>
-		<!-- Stockage S3 / MinIO / RustFS (app.storage.driver = s3) -->
-		<dependency>
-			<groupId>software.amazon.awssdk</groupId>
-			<artifactId>s3</artifactId>
-			<exclusions>
-				<!-- Client asynchrone inutile : seul le client synchrone est utilisé. -->
-				<exclusion>
-					<groupId>software.amazon.awssdk</groupId>
-					<artifactId>netty-nio-client</artifactId>
-				</exclusion>
-			</exclusions>
-		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-json</artifactId>
 		</dependency>
+		<!-- hexa:anchor dependencies — les outils ajoutés par ./hexa feature:add (cache, verrous, messages, stockage) -->
 
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-test</artifactId>
 			<scope>test</scope>
 		</dependency>
-		<!-- Tests des adaptateurs contre les vrais Redis / RabbitMQ / MinIO (Docker requis, sinon ignorés). -->
+		<!-- Tests des adaptateurs contre les vrais services (Docker requis, sinon ignorés). -->
 		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>testcontainers-junit-jupiter</artifactId>
 			<scope>test</scope>
 		</dependency>
-		<dependency>
-			<groupId>org.testcontainers</groupId>
-			<artifactId>testcontainers-rabbitmq</artifactId>
-			<scope>test</scope>
-		</dependency>
+		<!-- hexa:anchor test-dependencies -->
 		<dependency>
 			<groupId>com.h2database</groupId>
 			<artifactId>h2</artifactId>

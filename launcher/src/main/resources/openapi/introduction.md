@@ -12,17 +12,15 @@ curl http://localhost:8080/ping
 
 # Ses dépendances (base de données…) répondent-elles ?
 curl -i http://localhost:8080/health
-
-# Envoyer un fichier, puis le relire
-curl -F "file=@photo.png;type=image/png" http://localhost:8080/files
-curl -O http://localhost:8080/files/uploads/<clé>.png
 ```
+
+<!-- hexa:anchor quickstart -->
 
 ## Conventions
 
 | Sujet | Règle |
 | --- | --- |
-| Format | JSON en UTF-8 (`Content-Type: application/json`), sauf envoi de fichiers (`multipart/form-data`) |
+| Format | JSON en UTF-8 (`Content-Type: application/json`) |
 | Identifiants | UUID, attribués par le serveur (ex. `3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10`) |
 | Dates et heures | ISO-8601 en UTC (`2026-01-31T10:00:00Z`) ; dates seules en `2026-01-31` |
 | Durées | ISO-8601 (`PT1H30M` = 1 h 30) |

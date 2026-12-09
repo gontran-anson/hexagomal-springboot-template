@@ -1,12 +1,20 @@
 spring:
   application:
     name: api
+  # Base de données — changer à tout moment : ./hexa db:use <h2 | postgres | mysql | mariadb | sqlite | oracle | sqlserver>
+  # hexa:begin db-h2
   datasource:
-    # H2 en mémoire, en mode PostgreSQL : les migrations écrites ici passent telles quelles sur PostgreSQL.
-    # Vraie base : remplacer l'URL (+ username/password) et ajouter le driver dans launcher/pom.xml.
+    # H2 en mémoire : aucune installation. Les données disparaissent à l'arrêt.
     url: jdbc:h2:mem:api;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+  h2:
+    # Console SQL sur /h2-console (URL JDBC ci-dessus, user sa) — dev uniquement.
+    console:
+      enabled: true
+  # hexa:end db-h2
+  # hexa:anchor database
   flyway:
     # Le schéma est défini UNIQUEMENT par les migrations (db/migration/V*.sql), jamais par Hibernate.
+    # Les types qui changent d'une base à l'autre s'y écrivent ${uuid}, ${instant}… (DatabaseConfiguration).
     locations: classpath:db/migration
   jpa:
     open-in-view: false
@@ -14,28 +22,9 @@ spring:
       # Hibernate vérifie au démarrage que les entités correspondent au schéma : un écart = démarrage refusé.
       ddl-auto: validate
     properties:
-      # Un champ nommé `order`, `user`, `value`… ne casse pas le SQL : Hibernate cite les mots réservés.
-      hibernate.auto_quote_keyword: true
-  h2:
-    # Console SQL sur /h2-console — dev uniquement : à désactiver en production.
-    console:
-      enabled: true
-  servlet:
-    multipart:
-      # Au-delà → 413. Borne aussi la mémoire/le disque qu'un seul appel peut consommer.
-      max-file-size: 10MB
-      max-request-size: 10MB
-
-  # Redis et RabbitMQ ne sont contactés que si un driver les utilise (voir app.* plus bas).
-  data:
-    redis:
-      host: localhost
-      port: 6379
-  rabbitmq:
-    host: localhost
-    port: 5672
-    username: guest
-    password: guest
+      # Tous les noms SQL sont cités ("users", "order"…) : les mêmes sur toutes les bases, mots réservés compris.
+      hibernate.globally_quoted_identifiers: true
+  # hexa:anchor spring
 
 # Documentation de l'API. La spec est générée depuis les contrôleurs ET leur Javadoc (docs/API-DOC.md).
 springdoc:
@@ -60,28 +49,10 @@ scalar:
     disabled: true
   telemetry: false
 
-# Chaque outil a un « driver » : on change de technologie ici, sans toucher au code (docs/OUTILS.md).
+# Configuration propre au projet. Les outils (./hexa feature:add) ajoutent la leur ici, avec leur « driver » :
+# on change de technologie dans ce fichier, sans toucher au code (docs/OUTILS.md).
 app:
   version: "@project.version@"  # remplacé par Maven à la compilation (affiché dans la doc d'API)
   api-doc:
     title: API                  # titre de la page /docs
-  storage:
-    driver: local            # local | s3 (S3, MinIO, RustFS, R2… tout ce qui parle S3)
-    local:
-      root: ./storage        # dossier racine du driver local
-    s3:
-      endpoint:              # vide = AWS ; sinon ex. http://localhost:9000 (RustFS/MinIO)
-      region: us-east-1
-      bucket: api
-      access-key:            # vide = chaîne d'identifiants AWS par défaut (variables d'env, rôle IAM…)
-      secret-key:
-      path-style: true       # true pour RustFS/MinIO, false pour AWS
-      create-bucket: false   # crée le bucket au démarrage s'il manque (dev)
-  cache:
-    driver: memory           # memory (L1 seul) | redis (L1 + L2 partagé + bus d'invalidation)
-    l1-max-size: 10000       # entrées gardées en mémoire par instance
-  lock:
-    driver: memory           # memory (une instance) | redis (verrou partagé entre instances)
-  messaging:
-    driver: memory           # memory (synchrone, même processus) | rabbitmq
-    exchange: events         # exchange topic partagé par les services
+  # hexa:anchor app

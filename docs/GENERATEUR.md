@@ -49,7 +49,7 @@ Pour `./hexa module:create BlogPost title:String` (package `blogpost`, route `/b
 | application | `controller/BlogPostController.java` | La ressource `/blog-posts` : 5 méthodes, une par endpoint, avec leur Javadoc et leurs `throws` (= la doc `/docs`) |
 | launcher | `BlogPostConfiguration.java` | `@Bean BlogPostServicePort` : le service reçoit ses ports SPI |
 | launcher (test) | `BlogPostCrudTest.java` | Test fonctionnel HTTP : cycle de vie complet (ligne conservée après suppression), 400, 404 (+ 422 et référence vers un supprimé) |
-| launcher (resources) | `db/migration/V<horodatage>__create_blog_posts.sql` | La table, ses clés étrangères et leurs index |
+| launcher (resources) | `db/migration/V<horodatage>__create_blog_posts.sql` | La table, ses clés étrangères et leurs index — valable sur toutes les bases (`${uuid}`, `${instant}`… : voir [OUTILS.md §9](OUTILS.md#9-migrations-sql-flyway)) |
 
 Le package racine est détecté automatiquement (celui de la classe `@SpringBootApplication`).
 

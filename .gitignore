@@ -35,3 +35,6 @@ build/
 ### macOS ###
 .DS_Store
 /storage/
+
+### Base SQLite locale (./hexa db:use sqlite) ###
+/*.db

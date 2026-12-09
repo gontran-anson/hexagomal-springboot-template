@@ -1,0 +1,63 @@
+package com.dev.api.common;
+
+import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.support.JdbcUtils;
+import org.springframework.jdbc.support.MetaDataAccessException;
+
+import java.sql.DatabaseMetaData;
+import java.util.Map;
+
+/**
+ * Une migration s'écrit une fois pour toutes les bases (./hexa db:use change de base à tout moment) : les types qui
+ * diffèrent d'une base à l'autre s'y écrivent {@code ${uuid}}, {@code ${instant}}, {@code ${boolean}}, {@code ${double}},
+ * {@code ${bigint}}, {@code ${integer}} ; ce bean les remplace par le type qu'Hibernate attend sur la base connectée.
+ *
+ * <pre>
+ * CREATE TABLE "users" ("id" ${uuid} PRIMARY KEY, "email" VARCHAR(255) NOT NULL, "created_at" ${instant});
+ * </pre>
+ * Le reste (VARCHAR(n), NUMERIC(p, s), DATE, identifiants entre guillemets) est déjà commun à toutes les bases.
+ */
+@Configuration
+public class DatabaseConfiguration {
+
+    /** Nom renvoyé par le pilote JDBC → types SQL. Ce sont ceux qu'Hibernate valide au démarrage (ddl-auto: validate). */
+    static final Map<String, Map<String, String>> SQL_TYPES = Map.of(
+            "H2", types("UUID", "TIMESTAMP(6) WITH TIME ZONE", "BOOLEAN", "FLOAT(53)", "BIGINT", "INTEGER"),
+            "PostgreSQL", types("UUID", "TIMESTAMP(6) WITH TIME ZONE", "BOOLEAN", "FLOAT(53)", "BIGINT", "INTEGER"),
+            "MySQL", types("BINARY(16)", "DATETIME(6)", "BIT", "FLOAT(53)", "BIGINT", "INTEGER"),
+            "MariaDB", types("UUID", "DATETIME(6)", "BIT", "FLOAT(53)", "BIGINT", "INTEGER"),
+            "Oracle", types("RAW(16)", "TIMESTAMP(9) WITH TIME ZONE", "BOOLEAN", "BINARY_DOUBLE", "NUMBER(19,0)", "NUMBER(10,0)"),
+            "Microsoft SQL Server", types("UNIQUEIDENTIFIER", "DATETIMEOFFSET(7)", "BIT", "FLOAT(53)", "BIGINT", "INT"),
+            "SQLite", types("BLOB", "TIMESTAMP", "BOOLEAN", "FLOAT", "BIGINT", "INTEGER"));
+
+    private static Map<String, String> types(String uuid, String instant, String bool, String dbl, String bigint, String integer) {
+        return Map.of("uuid", uuid, "instant", instant, "boolean", bool, "double", dbl, "bigint", bigint, "integer", integer);
+    }
+
+    @Bean
+    FlywayConfigurationCustomizer sqlTypesOfTheConnectedDatabase() {
+        return flyway -> {
+            String product = productName(flyway.getDataSource());
+            Map<String, String> types = SQL_TYPES.get(product);
+            if (types == null) {
+                throw new IllegalStateException("Base « " + product + " » non prise en charge par les migrations : "
+                        + "ajouter ses types dans DatabaseConfiguration.SQL_TYPES.");
+            }
+            flyway.placeholders(types);
+            // Les migrations citent les noms entre guillemets ("order") ; MySQL/MariaDB ne le comprennent qu'avec ANSI_QUOTES.
+            if (product.equals("MySQL") || product.equals("MariaDB")) {
+                flyway.initSql("SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES')");
+            }
+        };
+    }
+
+    private static String productName(javax.sql.DataSource dataSource) {
+        try {
+            return JdbcUtils.extractDatabaseMetaData(dataSource, DatabaseMetaData::getDatabaseProductName);
+        } catch (MetaDataAccessException e) {
+            throw new IllegalStateException("Base de données injoignable : " + e.getMessage(), e);
+        }
+    }
+}

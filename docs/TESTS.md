@@ -15,6 +15,14 @@ Le [générateur](GENERATEUR.md) produit pour chaque module un test unitaire (`X
 fonctionnel (`XxxCrudTest` : cycle de vie complet avec ligne conservée après suppression, 400, 404, et 422 s'il a
 des références).
 Le générateur lui-même est vérifié par `./hexa generator:verify` (sur une copie jetable du projet).
+Les tests d'un outil optionnel (`FileServiceTest`, `RedisTieredCacheTest`…) arrivent avec lui (`./hexa feature:add`) ;
+`./hexa features:verify` installe tous les outils et toutes les bases dans une copie jetable et joue les tests.
+
+**Base de données** : les tests fonctionnels tournent **toujours sur H2** en mémoire, avec les outils en mémoire
+(`launcher/src/test/resources/config/application.yaml`, prioritaire sur la configuration de l'application) : pas
+besoin de Docker ni d'un service pour `./hexa test`. Avec une autre base (`./hexa db:use postgres`…),
+`DatabaseSchemaTest` démarre l'application sur la vraie base (Testcontainers) : toutes les migrations jouées, chaque
+entité validée. Sans Docker, il est ignoré.
 
 ## Unitaire : le domaine se teste sans framework
 
@@ -91,7 +99,7 @@ Le schéma vient des migrations Flyway, et Hibernate le valide au démarrage : u
 échouer **tous** les tests fonctionnels dès le démarrage du contexte. Lire la première `Caused by` du log.
 
 Tous les tests fonctionnels partagent le même contexte Spring, donc la même base H2 : **ne jamais supposer une
-base vide** (asserter `totalElements > 0`, pas `== 1`). Les fichiers envoyés vont dans `launcher/target/test-storage`.
+base vide** (asserter `totalElements > 0`, pas `== 1`). Les fichiers envoyés (outil storage) vont dans `launcher/target/test-storage`.
 
 Ces tests sont les plus lents (démarrage du contexte) : ils couvrent les parcours, pas chaque cas limite.
 Les cas limites vont dans les tests unitaires.

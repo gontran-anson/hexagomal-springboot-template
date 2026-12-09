@@ -1,0 +1,31 @@
+description: SQLite (un fichier, aucune installation ; un seul écrivain à la fois).
+next: La base est le fichier {{artifact}}.db à la racine (ignoré par git). En production : DB_URL.
+@@ launcher/pom.xml database
+		<!-- Pilote JDBC -->
+		<dependency>
+			<groupId>org.xerial</groupId>
+			<artifactId>sqlite-jdbc</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<!-- Dialecte Hibernate pour SQLite -->
+		<dependency>
+			<groupId>org.hibernate.orm</groupId>
+			<artifactId>hibernate-community-dialects</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<!-- Tests fonctionnels : sur H2 en mémoire (rapides, sans Docker) -->
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- DatabaseSchemaTest : migrations et entités vérifiées sur la vraie base (Docker requis, sinon ignoré) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-testcontainers</artifactId>
+			<scope>test</scope>
+		</dependency>
+@@ launcher/src/main/resources/application.yaml database
+  datasource:
+    # Un fichier à la racine du projet ; foreign_keys=on : SQLite n'applique pas les clés étrangères sans ça.
+    url: ${DB_URL:jdbc:sqlite:./{{artifact}}.db?foreign_keys=on&busy_timeout=5000}

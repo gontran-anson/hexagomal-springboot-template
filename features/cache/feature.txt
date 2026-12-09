@@ -1,0 +1,13 @@
+description: Cache à deux niveaux (CachePort) : mémoire (Caffeine) + Redis partagé, bus d'invalidation, anti-ruée.
+requires: redis
+next: Driver : app.cache.driver (memory | redis). Injecter CachePort. Doc : docs/OUTILS.md, §6.
+@@ infrastructure/pom.xml dependencies
+		<!-- Cache L1 en mémoire -->
+		<dependency>
+			<groupId>com.github.ben-manes.caffeine</groupId>
+			<artifactId>caffeine</artifactId>
+		</dependency>
+@@ launcher/src/main/resources/application.yaml app
+  cache:
+    driver: memory           # memory (L1 seul) | redis (L1 + L2 partagé + bus d'invalidation)
+    l1-max-size: 10000       # entrées gardées en mémoire par instance

@@ -47,6 +47,6 @@ class CommonEndpointsTest extends FunctionalTest {
         assertThat(reply.body().at("/paths/~1uptime/get/operationId").asString()).isEqualTo("uptime");
         // Deux DTO de même nom simple s'écraseraient dans la spec : chaque schéma doit être présent.
         assertThat(reply.body().at("/components/schemas").propertyNames())
-                .contains("HealthResponse", "PingResponse", "UptimeResponse", "StoredFileResponse");
+                .contains("HealthResponse", "PingResponse", "UptimeResponse");
     }
 }

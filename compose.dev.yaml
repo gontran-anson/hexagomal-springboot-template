@@ -1,18 +1,4 @@
-# Services pour essayer les drivers réels en local :  docker compose -f compose.dev.yaml up -d
-# Puis lancer l'API avec, par exemple :
-#   APP_CACHE_DRIVER=redis APP_LOCK_DRIVER=redis APP_MESSAGING_DRIVER=rabbitmq \
-#   APP_STORAGE_DRIVER=s3 APP_STORAGE_S3_ENDPOINT=http://localhost:9000 APP_STORAGE_S3_ACCESS_KEY=rustfsadmin \
-#   APP_STORAGE_S3_SECRET_KEY=rustfsadmin APP_STORAGE_S3_CREATE_BUCKET=true ./mvnw -pl launcher -am spring-boot:run
+# Services pour le développement local :  docker compose -f compose.dev.yaml up -d
+# La base de données et les outils choisis (./hexa db:use, ./hexa feature:add) ajoutent ici leur service.
 services:
-  redis:
-    image: redis:7-alpine
-    ports: ["6379:6379"]
-  rabbitmq:
-    image: rabbitmq:4-management-alpine
-    ports: ["5672:5672", "15672:15672"]   # console : http://localhost:15672 (guest / guest)
-  rustfs:
-    image: rustfs/rustfs:1.0.7             # compatible S3 (comme MinIO ou AWS S3)
-    environment:
-      RUSTFS_ACCESS_KEY: rustfsadmin
-      RUSTFS_SECRET_KEY: rustfsadmin
-    ports: ["9000:9000", "9001:9001"]      # console : http://localhost:9001
+  # hexa:anchor services
