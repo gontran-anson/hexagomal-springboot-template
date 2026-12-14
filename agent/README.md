@@ -40,6 +40,7 @@ Dans chaque module Maven, le code est rangé par fonctionnalité : `com.dev.api.
 | Un outil (cache, stockage, verrous, messages, e-mails, auth) | `./hexa feature:add cache` |
 | Changer de base de données | `./hexa db:use postgres` |
 | Modifier le schéma SQL | `./hexa migration:create add_phone_to_users` |
+| Accélérer une liste filtrée ou triée | `./hexa index:add Post status createdAt` |
 | Lancer l'API / tout vérifier | `./hexa dev` / `./hexa test` |
 
 `./hexa` seul affiche toutes les commandes et leurs options.

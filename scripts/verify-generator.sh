@@ -51,6 +51,11 @@ must_fail --relation add Tag belongsToMany Tag            # pivot vers soi-même
 must_fail --relation add Post hasMany Comment --as=title  # champ déjà pris
 must_fail --relation remove Post author --yes             # belongsTo : part avec le champ
 must_fail --remove Tag --yes                              # encore utilisé par Post.tags
+hx() { java scripts/Hexa.java "$@" > /dev/null; }
+hx index:add Post title createdAt                         # composé, champ d'AuditableEntity compris
+hx index:add Order value                                  # mot réservé SQL
+if java scripts/Hexa.java index:add Post title createdAt > /dev/null 2>&1; then echo "✗ index en double accepté"; exit 1; fi
+if java scripts/Hexa.java index:add Post ghost > /dev/null 2>&1; then echo "✗ champ inconnu accepté"; exit 1; fi
 
 echo "→ ./mvnw verify (modules générés)"
 ./mvnw -q -B verify > "$WORK/verify-1.log" 2>&1 || { tail -80 "$WORK/verify-1.log"; exit 1; }
@@ -64,7 +69,7 @@ java scripts/GenerateModule.java --remove Profile --yes > /dev/null
 java scripts/GenerateModule.java --remove Post --yes > /dev/null
 java scripts/GenerateModule.java --remove User --yes > /dev/null   # plus référencé : autorisé
 test ! -d domain/src/main/java/com/dev/api/post
-ls launcher/src/main/resources/db/migration | grep -q create_posts && { echo "✗ migration non supprimée"; exit 1; }
+ls launcher/src/main/resources/db/migration | grep -q 'create_posts\|index_posts' && { echo "✗ migration non supprimée"; exit 1; }
 
 echo "→ ./mvnw verify (après suppression)"
 ./mvnw -q -B verify > "$WORK/verify-2.log" 2>&1 || { tail -80 "$WORK/verify-2.log"; exit 1; }

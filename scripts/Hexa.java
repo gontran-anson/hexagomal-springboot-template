@@ -47,6 +47,7 @@ public class Hexa {
               db:use <base>                         Choisit la base de données, à tout moment   ex. db:use postgres
                                                     %s
               migration:create <description>        Crée une migration SQL vide    ex. migration:create add_phone_to_users
+              index:add <Modèle> <champ>…           Indexe un ou des champs filtrés/triés souvent   ex. index:add Post status createdAt
               repo:set <URL git>                    Change l'URL du dépôt partout  ex. repo:set git@github.com:acme/orders-api.git
               dev                                   Lance l'API (http://localhost:8080, doc : /docs)
               test                                  ./mvnw verify (tests + règles d'architecture)
@@ -74,6 +75,7 @@ public class Hexa {
             case "feature:remove" -> removeFeatures(rest);
             case "db:use" -> useDatabase(rest);
             case "migration:create" -> createMigration(rest);
+            case "index:add" -> addIndex(rest);
             case "repo:set" -> script("SetRepository.java", rest);
             case "dev" -> run(concat(mvnw(), List.of("-q", "-pl", "launcher", "-am", "spring-boot:run")));
             case "test" -> run(concat(mvnw(), List.of("verify")));
@@ -674,6 +676,58 @@ public class Hexa {
                 -- Nouvelle table : "created_at", "updated_at", "deleted_at" ${instant} (ADR-0009).
 
                 """);
+        System.out.println("  + " + ROOT.relativize(file));
+        return 0;
+    }
+
+    // ---------------------------------------------------------------------------------------------- index:add
+
+    /**
+     * Migration {@code CREATE INDEX} sur la table d'un module, valable sur toutes les bases. Plusieurs champs = un index
+     * composé, dans l'ordre donné (le plus filtré d'abord). Les clés étrangères (belongsTo) sont déjà indexées à la création.
+     */
+    static int addIndex(List<String> args) throws IOException {
+        String usage = "Usage : ./hexa index:add <Modèle> <champ>…   ex. index:add Post status createdAt  (index composé, dans l'ordre)";
+        if (args.size() < 2) fail(usage);
+        String model = args.get(0);
+        Path entity;
+        try (Stream<Path> files = Files.walk(ROOT.resolve("infrastructure/src/main/java"))) {
+            entity = files.filter(f -> f.getFileName().toString().equals(model + "Entity.java")).findFirst().orElse(null);
+        }
+        if (entity == null) fail("Modèle « " + model + " » introuvable (" + model + "Entity.java dans infrastructure/).");
+        String source = Files.readString(entity);
+        Matcher t = Pattern.compile("@Table\\(name = \"([^\"]+)\"\\)").matcher(source);
+        if (!t.find()) fail("@Table(name = \"…\") introuvable dans " + ROOT.relativize(entity));
+        String table = t.group(1);
+        // champ Java → colonne : ceux de l'entité, plus ceux d'AuditableEntity si elle en hérite
+        Map<String, String> columns = new LinkedHashMap<>();
+        if (source.contains("extends AuditableEntity")) {
+            columns.put("createdAt", "created_at");
+            columns.put("updatedAt", "updated_at");
+            columns.put("deletedAt", "deleted_at");
+        }
+        Matcher c = Pattern.compile("@Column\\(name = \"([^\"]+)\"[^)]*\\)\\s*private \\S+ (\\w+);").matcher(source);
+        while (c.find()) columns.put(c.group(2), c.group(1));
+        List<String> chosen = new ArrayList<>();
+        for (String field : args.subList(1, args.size())) {
+            String column = columns.containsKey(field) ? columns.get(field) : columns.containsValue(field) ? field : null;
+            if (column == null) fail("Champ « " + field + " » inconnu de " + model + " : " + String.join(", ", columns.keySet()) + ".");
+            if (chosen.contains(column)) fail("Champ « " + field + " » donné deux fois.");
+            chosen.add(column);
+        }
+        String name = "idx_" + table + "_" + String.join("_", chosen);
+        if (name.length() > 60) name = name.substring(0, 60);   // limite MySQL : 64
+        Path dir = ROOT.resolve("launcher/src/main/resources/db/migration");
+        Files.createDirectories(dir);
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path f : files.toList()) {
+                if (Files.readString(f).contains("\"" + name + "\"")) fail("L'index « " + name + " » existe déjà (" + f.getFileName() + ").");
+            }
+        }
+        Path file = dir.resolve("V" + nextMigrationVersion(dir) + "__index_" + table + "_" + String.join("_", chosen) + ".sql");
+        Files.writeString(file, "-- Index (./hexa index:add). Une migration appliquée ne se modifie plus : en ajouter une nouvelle (ADR-0005).\n"
+                + "CREATE INDEX \"" + name + "\" ON \"" + table + "\" (" + chosen.stream().map(col -> "\"" + col + "\"")
+                .collect(Collectors.joining(", ")) + ");\n");
         System.out.println("  + " + ROOT.relativize(file));
         return 0;
     }

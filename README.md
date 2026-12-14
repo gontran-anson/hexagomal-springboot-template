@@ -84,6 +84,7 @@ Une seule entrée pour tout, `./hexa` (sans argument : la liste) :
 ./hexa feature:remove cache                                           # les retire (refusé si le code s'en sert)
 ./hexa db:use postgres                                                # change de base de données, à tout moment
 ./hexa migration:create add_phone_to_users                            # migration SQL vide, bien horodatée
+./hexa index:add Post status createdAt                                # index (composé) pour les listes filtrées/triées
 ./hexa repo:set git@github.com:acme/orders-api.git                    # change l'URL du dépôt partout
 ./hexa dev                                                            # lance l'API → http://localhost:8080/docs
 ./hexa test                                                           # ./mvnw verify

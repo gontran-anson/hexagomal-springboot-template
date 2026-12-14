@@ -1329,7 +1329,11 @@ public class GenerateModule {
         if (Files.exists(entity) && Files.isDirectory(migrationDir)) {
             String table = tableOf(entity);
             try (Stream<Path> files = Files.list(migrationDir)) {
-                files.filter(p -> p.getFileName().toString().endsWith("__create_" + table + ".sql")).forEach(migrations::add);
+                for (Path p : files.toList()) {
+                    String text = Files.readString(p);
+                    if (p.getFileName().toString().endsWith("__create_" + table + ".sql")
+                            || text.startsWith("-- Index (./hexa index:add)") && text.contains(" ON \"" + table + "\" (")) migrations.add(p);
+                }
             }
         }
 

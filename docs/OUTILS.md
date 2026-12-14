@@ -336,6 +336,11 @@ ALTER TABLE "users" ADD COLUMN "phone" VARCHAR(32);
   [db/migration/README.md](../launcher/src/main/resources/db/migration/README.md)).
 - Le [générateur](GENERATEUR.md) écrit la migration `CREATE TABLE` de chaque module ; pour les autres :
   `./hexa migration:create add_phone_to_users` crée le fichier vide, correctement horodaté.
+- **Index** : `./hexa index:add Post status createdAt` écrit la migration `CREATE INDEX` (plusieurs champs = un
+  index composé, dans l'ordre donné : le champ filtré d'abord, le champ trié ensuite). Champs Java ou colonnes,
+  `createdAt` / `updatedAt` compris. Les clés étrangères (belongsTo) sont déjà indexées par le générateur ;
+  `module:remove` retire aussi les index du module. Un index unique reste à écrire à la main (partiel avec la
+  suppression logique : ADR-0009).
 
 ```sql
 -- V20261208150000__create_invoices.sql

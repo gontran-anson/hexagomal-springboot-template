@@ -34,6 +34,7 @@ java scripts/GenerateModule.java Label name:String parent:Label:optional > /dev/
 # Relations : table de liaison (clé composée) et requêtes en lot, vérifiées sur chaque base.
 java scripts/GenerateModule.java --relation add Sample hasMany Tag --on-delete=cascade > /dev/null
 java scripts/GenerateModule.java --relation add Sample belongsToMany Label > /dev/null
+hexa index:add Sample label seenAt   # index composé, vérifié sur chaque base
 
 for db in $DATABASES; do
   echo "→ Base $db"
@@ -58,6 +59,7 @@ java scripts/GenerateModule.java --relation remove Sample labels --yes > /dev/nu
 java scripts/GenerateModule.java --remove Tag --yes > /dev/null
 java scripts/GenerateModule.java --remove Label --yes > /dev/null
 java scripts/GenerateModule.java --remove Sample --yes > /dev/null
+ls launcher/src/main/resources/db/migration | grep -q index_samples && { echo "✗ migration d'index non supprimée"; exit 1; }
 hexa feature:remove auth-keycloak storage cache lock messaging mail --yes
 # Les migrations des outils restent (déjà appliquées ailleurs, peut-être) : on les retire ici, à la main.
 for f in launcher/src/main/resources/db/migration/V*.sql; do [ -e "$WORK/base/$f" ] || rm -f "$f"; done
