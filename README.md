@@ -93,13 +93,13 @@ Une seule entrée pour tout, `./hexa` (sans argument : la liste) :
 
 | Document | Pour quoi faire |
 | --- | --- |
+| [agent/](agent/README.md) | **Le guide des agents IA** (Claude, Codex, Cursor…) : philosophie, commandes, règles, glossaire. Lisible aussi par un humain pressé |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **Comprendre** l'architecture, les modules, les règles, et **ajouter une fonctionnalité** pas à pas |
 | [docs/OUTILS.md](docs/OUTILS.md) | Les outils de base : erreurs, pagination, CRUD, stockage, upload, cache, verrous, messages, e-mails |
 | [docs/AUTH.md](docs/AUTH.md) | L'authentification (locale ou Keycloak) et les droits : comptes, profils, rôles |
 | [docs/API-DOC.md](docs/API-DOC.md) | Documenter l'API : la Javadoc des contrôleurs devient la page `/docs` (Scalar) |
 | [docs/GENERATEUR.md](docs/GENERATEUR.md) | Générer un module CRUD complet à partir d'un modèle |
 | [docs/TESTS.md](docs/TESTS.md) | La stratégie de test : quoi tester, où, comment |
-| [CONTEXT.md](CONTEXT.md) | Le glossaire : le vocabulaire du projet, un mot = un sens |
 | [docs/adr/](docs/adr/) | Les décisions d'architecture et leur *pourquoi* (font foi) |
 
 ## Démarrer
@@ -151,6 +151,7 @@ launcher/        Assemblage + démarrage.               main · *Configuration �
 features/        Outils optionnels et bases.           storage · cache · lock · messaging · db-postgres… (./hexa feature:add, db:use)
 hexa, hexa.cmd   Les commandes du projet.              init · module:create · feature:add · db:use · dev · test…
 create.sh        Création en une ligne (curl | sh).    supprimé du projet créé par ./hexa init
+agent/           Le guide des agents IA.               README (commencer ici) · regles · glossaire
 scripts/         Ce que ./hexa appelle.                Hexa.java · GenerateModule.java · SetRepository.java · verify-generator.sh
 compose.dev.yaml Services de dev (base, Redis…).       remplis par db:use et feature:add
 ```

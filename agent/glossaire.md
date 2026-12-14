@@ -1,7 +1,7 @@
 # Glossaire
 
-Un mot = un sens, dans le code comme dans les échanges. Ajouter ici chaque terme métier au moment où il entre
-dans le code, avec les synonymes à **éviter**.
+Un mot = un sens, dans le code comme dans les échanges. Chaque terme métier s'ajoute ici au moment où il entre
+dans le code, avec ses synonymes à **éviter**.
 
 ## Architecture
 
@@ -29,7 +29,8 @@ Une classe technique de `infrastructure/…/adapter/` qui **implémente un port 
 
 **Référence** (belongsTo) :
 Un champ `xxxId` d'un modèle qui désigne un autre modèle (ou lui-même), avec clé étrangère. Le domaine ne manipule
-que l'identifiant, jamais l'objet (ADR-0012).
+que l'identifiant, jamais l'objet (ADR-0012). Référence inconnue ou supprimée → 422 ; les références existantes
+restent après une suppression (logique), sauf règle de suppression.
 _Éviter_ : « association », « jointure ».
 
 **Relation** :
@@ -67,11 +68,6 @@ Une erreur exprimée par le domaine (`NotFoundException`, `ConflictException`, `
 notion HTTP. Traduite en statut par `ApiExceptionHandler` (ADR-0004).
 _Éviter_ : lever `ResponseStatusException` ou toute exception Spring depuis le domaine.
 
-**Référence** :
-Un champ qui désigne un autre modèle par son identifiant (`authorId` → `User`). Jamais un objet imbriqué.
-Côté SQL : une clé étrangère. Référence inconnue ou supprimée → 422 ; supprimer un modèle référencé est permis
-(suppression logique : les références existantes restent).
-
 **Suppression logique** :
 Un `delete` remplit `deleted_at` au lieu d'effacer la ligne ; elle disparaît de l'API mais reste en base (ADR-0009).
 _Éviter_ : « archiver » pour ce sens — `archive` est une opération métier visible, distincte de la suppression.
@@ -81,7 +77,7 @@ Un fichier SQL `V<horodatage>__<description>.sql` appliqué par Flyway. Seule so
 Une migration appliquée ne se modifie jamais.
 
 **Module généré** :
-Une fonctionnalité CRUD créée par `scripts/GenerateModule.java`. Après génération, c'est du code ordinaire :
+Une fonctionnalité CRUD créée par `./hexa module:create`. Après génération, c'est du code ordinaire :
 on le modifie, on ne le régénère pas.
 
 ## Module `common`

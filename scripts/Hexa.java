@@ -200,8 +200,11 @@ public class Hexa {
             if (!repo.isEmpty()) run(List.of("git", "remote", "add", "origin", repo));
         }
 
-        // 6. create.sh ne sert qu'à créer un projet depuis le template : inutile dans le projet créé.
+        // 6. create.sh ne sert qu'à créer un projet depuis le template : inutile dans le projet créé. Le guide des
+        //    agents IA est le seul dossier agent/ : pas de fichiers propres à un outil (CLAUDE.md, .claude/…).
         Files.deleteIfExists(ROOT.resolve("create.sh"));
+        for (String file : List.of("CLAUDE.md", "CONTEXT.md", "AGENTS.md")) Files.deleteIfExists(ROOT.resolve(file));
+        if (Files.isDirectory(ROOT.resolve(".claude"))) deleteTree(ROOT.resolve(".claude"));
 
         // 7. Premier module.
         if (!module.isEmpty() && script("GenerateModule.java", List.of(module.split("\\s+"))) != 0) return 1;
