@@ -123,6 +123,10 @@ class UserJpaAdapter extends JpaCrudAdapter<User, UserEntity, UUID> implements U
 **Intégrité** — `JpaCrudAdapter` traduit toute violation de contrainte SQL (unicité, clé étrangère) en
 `ConflictException` : un doublon donne un **409**, pas un 500.
 
+**Verrouillage optimiste** ([ADR-0013](adr/0013-verrouillage-optimiste.md)) — une entité avec `@Version` (le
+générateur l'ajoute) refuse d'écraser une modification faite entre-temps : version périmée → `ConflictException`
+(409). Côté API : `ETag` sur `GET` / `PUT`, `If-Match` sur `PUT` (`ETags.of` / `ETags.version`).
+
 **Suppression logique** ([ADR-0009](adr/0009-suppression-logique.md)) — `deleteById` ne détruit rien : Hibernate
 remplit `deleted_at` (`@SoftDelete` sur `AuditableEntity`) et toutes les lectures JPA ignorent ensuite la ligne.
 Les références existantes vers elle restent valides ; une nouvelle référence est refusée (422). Pièges :

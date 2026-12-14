@@ -59,7 +59,7 @@ public class GenerateModule {
             "float", "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native", "new",
             "package", "private", "protected", "public", "return", "short", "static", "strictfp", "super", "switch",
             "synchronized", "this", "throw", "throws", "transient", "try", "void", "volatile", "while", "record", "var",
-            "yield", "true", "false", "null", "command", "model", "entity", "request", "page", "size", "sort", "include", "createdAt", "updatedAt");
+            "yield", "true", "false", "null", "command", "model", "entity", "request", "page", "size", "sort", "include", "version", "createdAt", "updatedAt");
 
     /**
      * @param ref      le modèle référencé ({@code User}), ou {@code null} pour un champ simple
@@ -246,6 +246,7 @@ public class GenerateModule {
         String wrap = fields.size() > 3 ? ",\n        " : ", ";
         String open = fields.size() > 3 ? "\n        " : "";
         vars.put("recordParams", open + join(fields, f -> f.type() + " " + f.name(), wrap));
+        vars.put("versionParam", wrap + "Long version");
         vars.put("validatedParams", open + join(fields, f -> (f.optional() ? "" : "@" + f.t().constraint() + " ") + f.type() + " " + f.name(), wrap));
         vars.put("args", join(fields, Field::name, ", "));
         vars.put("commandArgs", join(fields, f -> "command." + f.name() + "()", ", "));
@@ -419,8 +420,11 @@ public class GenerateModule {
                 /**
                  * {{M}} — modèle du domaine (généré). Les invariants métier se placent dans le constructeur compact :
                  * un {{M}} invalide ne doit pas pouvoir exister.
+                 *
+                 * {@code version} : {@code null} tant qu'il n'est pas enregistré, puis augmentée à chaque modification ;
+                 * enregistrer une version périmée → {@code ConflictException} (verrouillage optimiste).
                  */
-                public record {{M}}(UUID id, {{recordParams}}) {
+                public record {{M}}(UUID id, {{recordParams}}{{versionParam}}) {
 
                     public {{M}} {
                         Objects.requireNonNull(id, "id");
@@ -452,8 +456,11 @@ public class GenerateModule {
 
                     Page<{{M}}> list(PageQuery query);
 
-                    /** Remplacement complet. Inconnu → 404 ; référence inconnue → 422. */
-                    {{M}} update(UUID id, Command command);
+                    /**
+                     * Remplacement complet. Inconnu → 404 ; référence inconnue → 422 ; {@code version} (attendue,
+                     * {@code null} : pas de contrôle) différente de l'actuelle, ou modification concurrente → 409.
+                     */
+                    {{M}} update(UUID id, Command command, Long version);
 
                     /** Inconnu → 404. Règles des relations (cascade, refus → 409) appliquées d'abord. */
                     void delete(UUID id);
@@ -514,7 +521,7 @@ public class GenerateModule {
 
                     @Override
                     public {{M}} create(Command command) {
-                {{refChecks}}        return {{ms}}.save(new {{M}}(UUID.randomUUID(), {{commandArgs}}));
+                {{refChecks}}        return {{ms}}.save(new {{M}}(UUID.randomUUID(), {{commandArgs}}, null));
                     }
 
                     @Override
@@ -528,9 +535,12 @@ public class GenerateModule {
                     }
 
                     @Override
-                    public {{M}} update(UUID id, Command command) {
-                        if (!{{ms}}.existsById(id)) throw new NotFoundException("{{M}}", id);
-                {{selfChecks}}{{refChecks}}        return {{ms}}.save(new {{M}}(id, {{commandArgs}}));
+                    public {{M}} update(UUID id, Command command, Long version) {
+                        {{M}} current = get(id);
+                        if (version != null && !version.equals(current.version())) {
+                            throw new ConflictException("{{M}} " + id + " has changed: version " + current.version() + ", not " + version);
+                        }
+                {{selfChecks}}{{refChecks}}        return {{ms}}.save(new {{M}}(id, {{commandArgs}}, current.version()));
                     }
 
                     @Override
@@ -556,7 +566,8 @@ public class GenerateModule {
                         return %2$ss.isEmpty() ? new Page<>(List.of(), query.page(), query.size(), 0) : {{ms}}.findBy%3$sIn(%2$ss, query);
                     }
                 """.formatted(f.Relation(), f.name(), capitalize(f.name())), "")),
-                imports(false, withRefs("{{BASE}}.common.exception.NotFoundException", "{{BASE}}.common.model.Page",
+                imports(false, withRefs("{{BASE}}.common.exception.NotFoundException", "{{BASE}}.common.exception.ConflictException",
+                "{{BASE}}.common.model.Page",
                 "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{pkg}}.model.{{M}}", "{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort",
                 "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "{{BASE}}.common.port.spi.DeletionRulesPort",
                 "java.util.Collection", "java.util.List", "java.util.UUID")));
@@ -580,6 +591,16 @@ public class GenerateModule {
                         super.knowing(id);
                         return this;
                     }
+
+                    /** Comme la base : version périmée → 409 ; version augmentée à chaque enregistrement. */
+                    @Override
+                    public {{M}} save({{M}} model) {
+                        Long current = findById(model.id()).map({{M}}::version).orElse(null);
+                        if (model.version() != null && !model.version().equals(current)) {
+                            throw new ConflictException("{{M}} " + model.id() + " has changed");
+                        }
+                        return super.save(new {{M}}(model.id(), {{modelArgs}}, model.version() == null ? 0L : model.version() + 1));
+                    }
                 {{fakeFinders}}}
                 """.replace("{{fakeFinders}}", join(refFields, f -> """
 
@@ -594,8 +615,9 @@ public class GenerateModule {
                     }
                 """.formatted(capitalize(f.name()), f.name()), "")), imports(false, refFields.isEmpty()
                 ? new String[]{"{{BASE}}.common.fake.InMemoryCrudPersistence", "{{BASE}}.{{pkg}}.model.{{M}}",
-                "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "java.util.UUID"}
+                "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "java.util.UUID", "{{BASE}}.common.exception.ConflictException"}
                 : new String[]{"{{BASE}}.common.fake.InMemoryCrudPersistence", "{{BASE}}.{{pkg}}.model.{{M}}",
+                "{{BASE}}.common.exception.ConflictException",
                 "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "java.util.UUID", "{{BASE}}.common.model.Page",
                 "{{BASE}}.common.model.PageQuery", "java.util.Collection", "java.util.List"}));
     }
@@ -614,7 +636,7 @@ public class GenerateModule {
 
                     @Test
                     void list_by_%1$s_returns_its_{{ms}}() {
-                        {{M}} created = {{ms}}.save(new {{M}}(UUID.randomUUID(), %3$s));
+                        {{M}} created = {{ms}}.save(new {{M}}(UUID.randomUUID(), %3$s, null));
 
                         assertThat(service.listBy%2$s(List.of(KNOWN_REFERENCE))).containsExactly(created);
                         assertThat(service.listBy%2$s(List.of(KNOWN_REFERENCE), PageQuery.of(0, 10)).items()).containsExactly(created);
@@ -623,6 +645,7 @@ public class GenerateModule {
                 """.formatted(separated(f.relation(), "_"), f.Relation(),
                 join(fields, g -> g == f ? "KNOWN_REFERENCE" : g.optional() ? "null" : g.t().javaSample(), ", ")), "");
         List<String> extra = new ArrayList<>(List.of("{{BASE}}.common.exception.NotFoundException", "{{BASE}}.common.model.Page",
+                "{{BASE}}.common.exception.ConflictException",
                 "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{pkg}}.model.{{M}}", "{{BASE}}.{{pkg}}.fake.InMemory{{M}}Persistence",
                 "{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort.Command", "org.junit.jupiter.api.Test", "java.util.UUID"));
         for (String r : refModels) extra.add("{{BASE}}." + r.toLowerCase() + ".fake.InMemory" + r + "Persistence");
@@ -689,16 +712,26 @@ public class GenerateModule {
                     void update_replaces_the_data_and_keeps_the_id() {
                         {{M}} created = create();
 
-                        {{M}} updated = service.update(created.id(), new Command({{javaSamples}}));
+                        {{M}} updated = service.update(created.id(), new Command({{javaSamples}}), created.version());
 
                         assertThat(updated.id()).isEqualTo(created.id());
+                        assertThat(updated.version()).isEqualTo(created.version() + 1);
                         assertThat({{ms}}.findAll(PageQuery.of(0, 10)).totalElements()).isEqualTo(1);
                     }
 
                     @Test
                     void update_of_an_unknown_id_is_not_found() {
-                        assertThatThrownBy(() -> service.update(UUID.randomUUID(), new Command({{javaSamples}})))
+                        assertThatThrownBy(() -> service.update(UUID.randomUUID(), new Command({{javaSamples}}), null))
                                 .isInstanceOf(NotFoundException.class);
+                    }
+
+                    @Test
+                    void update_of_a_stale_version_is_a_conflict() {
+                        {{M}} created = create();
+                        service.update(created.id(), new Command({{javaSamples}}), created.version());
+
+                        assertThatThrownBy(() -> service.update(created.id(), new Command({{javaSamples}}), created.version()))
+                                .isInstanceOf(ConflictException.class);
                     }
 
                     @Test
@@ -737,26 +770,32 @@ public class GenerateModule {
 
                 {{entityFields}}
 
+                    /** Verrouillage optimiste : {@code null} → insertion ; sinon UPDATE … WHERE version = ?, périmée → 409. */
+                    @Version
+                    @Column(name = "version", nullable = false)
+                    private Long version;
+
                     protected {{M}}Entity() {
                         // requis par JPA
                     }
 
-                    private {{M}}Entity(UUID id, {{params}}) {
+                    private {{M}}Entity(UUID id, {{params}}, Long version) {
                         this.id = id;
                 {{entityAssign}}
+                        this.version = version;
                     }
 
                     static {{M}}Entity from({{M}} model) {
-                        return new {{M}}Entity(model.id(), {{modelArgs}});
+                        return new {{M}}Entity(model.id(), {{modelArgs}}, model.version());
                     }
 
                     {{M}} toModel() {
-                        return new {{M}}(id, {{args}});
+                        return new {{M}}(id, {{args}}, version);
                     }
                 }
                 """, imports(true, "{{BASE}}.common.adapter.persistence.AuditableEntity", "{{BASE}}.{{pkg}}.model.{{M}}",
                 "jakarta.persistence.Column", "jakarta.persistence.Entity", "jakarta.persistence.Id",
-                "jakarta.persistence.Table", "java.util.UUID"));
+                "jakarta.persistence.Table", "jakarta.persistence.Version", "java.util.UUID"));
     }
 
     String springDataRepository() {
@@ -833,6 +872,7 @@ public class GenerateModule {
             columns.add("\"" + f.column() + "\" " + f.t().sql() + (f.optional() ? "" : " NOT NULL")
                     + (f.ref() != null ? " REFERENCES \"" + f.refTable() + "\" (\"id\")" : ""));
         }
+        columns.add("\"version\" ${bigint} NOT NULL");   // verrouillage optimiste (@Version)
         columns.add("\"created_at\" ${instant}");
         columns.add("\"updated_at\" ${instant}");
         columns.add("\"deleted_at\" ${instant}");   // suppression logique (AuditableEntity)
@@ -894,6 +934,7 @@ public class GenerateModule {
         String params = " * @param id identifiant, attribué par le serveur. Ex. {@code " + SAMPLE_ID + "}"
                 + join(fields, f -> "\n * @param " + f.name() + (f.ref() != null ? " identifiant du " + f.ref() + " référencé." : "")
                 + " Ex. {@code " + docExample(f) + "}", "")
+                + "\n * @param version version, augmentée à chaque modification : la renvoyer dans {@code If-Match} pour modifier. Ex. {@code 0}"
                 + join(refFields, f -> "\n * @param " + f.relation() + " le " + f.ref() + " référencé, présent si inclus ({@code ?include="
                 + f.relation() + "})", "");
         List<String> extra = new ArrayList<>(List.of("{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID", "java.util.function.Function",
@@ -911,13 +952,13 @@ public class GenerateModule {
                  *
                 {{responseParams}}
                  */
-                public record {{M}}Response(UUID id, {{recordParams}}{{relationFields}}
+                public record {{M}}Response(UUID id, {{recordParams}}{{versionParam}}{{relationFields}}
                         // hexa:anchor relation-fields
                 ) {
 
                     @SuppressWarnings("unchecked")
                     static {{M}}Response from({{M}} model, Function<String, Object> relations) {
-                        return new {{M}}Response(model.id(), {{modelArgs}}{{relationValues}}
+                        return new {{M}}Response(model.id(), {{modelArgs}}, model.version(){{relationValues}}
                                 // hexa:anchor relation-values
                         );
                     }
@@ -1038,7 +1079,8 @@ public class GenerateModule {
                 "org.springframework.web.bind.annotation.RequestMapping", "org.springframework.web.bind.annotation.RequestParam",
                 "org.springframework.web.bind.annotation.ResponseStatus", "org.springframework.web.bind.annotation.RestController",
                 "{{BASE}}.common.controller.Include", "{{BASE}}.common.model.Page", "java.net.URI", "java.util.UUID",
-                "{{BASE}}.common.controller.Sorting", "java.util.Set", "java.time.Instant",
+                "{{BASE}}.common.controller.Sorting", "java.util.Set", "java.time.Instant", "{{BASE}}.common.controller.ETags",
+                "org.springframework.web.bind.annotation.RequestHeader",
                 "org.springframework.format.annotation.DateTimeFormat"));
         if (refs) extra.add("{{BASE}}.common.exception.BusinessRuleException");
         if (fields.stream().anyMatch(f -> f.ref() != null || IN_TYPES.contains(f.type()))) extra.add("java.util.List");
@@ -1112,28 +1154,36 @@ public class GenerateModule {
                      * @param id      identifiant du {{M}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
                      * @param include {{includeDoc}}
                      * @return le {{M}}
+                     * @header ETag sa version, à renvoyer dans {@code If-Match} pour le modifier
                      * @throws NotFoundException aucun {{M}} avec cet identifiant
                      */
                     @GetMapping("/{id}")
-                    {{preRead}}public {{M}}Response get{{M}}(@PathVariable UUID id, @RequestParam(required = false) String include)
+                    {{preRead}}public ResponseEntity<{{M}}Response> get{{M}}(@PathVariable UUID id, @RequestParam(required = false) String include)
                             throws NotFoundException {
-                        return includes.render({{ms}}.get(id), Include.parse(include));
+                        {{M}} found = {{ms}}.get(id);
+                        return ResponseEntity.ok().eTag(ETags.of(found.version())).body(includes.render(found, Include.parse(include)));
                     }
 
                     /**
                      * Remplacer un {{M}}.
                      *
-                     * Remplacement complet : tous les champs sont requis.
+                     * Remplacement complet : tous les champs sont requis. Avec {@code If-Match} (l'{@code ETag} lu),
+                     * refusé si le {{M}} a changé depuis : personne n'écrase sans le savoir la modification d'un autre.
                      *
                      * @param id      identifiant du {{M}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                     * @param ifMatch facultatif, recommandé : la version lue (en-tête {@code ETag}). Ex. {@code "0"}
                      * @param request les nouvelles données
                      * @return le {{M}} modifié
+                     * @header ETag sa nouvelle version
                      * @throws NotFoundException aucun {{M}} avec cet identifiant{{refDoc}}
+                     * @throws ConflictException le {{M}} a changé depuis la version {@code If-Match} (relire, puis réessayer)
                      */
                     @PutMapping("/{id}")
-                    {{preUpdate}}public {{M}}Response update{{M}}(@PathVariable UUID id, @Valid @RequestBody {{M}}Request request)
-                            throws NotFoundException{{refSig}} {
-                        return includes.render({{ms}}.update(id, request.toCommand()), Include.NONE);
+                    {{preUpdate}}public ResponseEntity<{{M}}Response> update{{M}}(@PathVariable UUID id,
+                            @RequestHeader(value = "If-Match", required = false) String ifMatch,
+                            @Valid @RequestBody {{M}}Request request) throws NotFoundException, ConflictException{{refSig}} {
+                        {{M}} updated = {{ms}}.update(id, request.toCommand(), ETags.version(ifMatch));
+                        return ResponseEntity.ok().eTag(ETags.of(updated.version())).body(includes.render(updated, Include.NONE));
                     }
 
                     /**
@@ -1307,6 +1357,20 @@ public class GenerateModule {
                         // Suppression logique : la ligne reste en base, datée.
                         assertThat(jdbc.queryForObject("SELECT \\"deleted_at\\" IS NOT NULL FROM \\"{{table}}\\" WHERE \\"id\\" = ?",
                                 Boolean.class, UUID.fromString(id))).isTrue();
+                    }
+
+                    @Test
+                    void an_update_with_a_stale_version_is_a_conflict() throws Exception {
+                        String id = createOne(this);
+                        String etag = get(PATH + "/" + id).raw().headers().firstValue("ETag").orElseThrow();
+
+                        assertThat(put(id, etag, body(this)).status()).isEqualTo(200);
+                        assertThat(put(id, "\\\"999\\\"", body(this)).status()).isEqualTo(409);
+                    }
+
+                    private Reply put(String id, String ifMatch, String body) throws Exception {
+                        return send(request(PATH + "/" + id).header("Content-Type", "application/json").header("If-Match", ifMatch)
+                                .PUT(java.net.http.HttpRequest.BodyPublishers.ofString(body)));
                     }
 
                     @Test
@@ -2340,6 +2404,7 @@ public class GenerateModule {
             if (!header.find()) fail("En-tête du record " + b.M() + " introuvable (modifié à la main ?).");
             List<String> samples = new ArrayList<>();
             for (String component : header.group(1).split(",")) {
+                if (component.trim().equals("Long version")) continue;   // verrouillage optimiste : null (nouveau)
                 String type = component.trim().split("\\s+")[0];
                 Type t = TYPES.get(type);
                 if (t == null) fail(b.M() + " : type « " + type + " » non pris en charge par le test généré — à écrire à la main.");
@@ -2407,7 +2472,7 @@ public class GenerateModule {
                                 new {{A}}{{Name}}Service(links, new InMemory{{A}}Persistence().knowing({{a}}Id), {{bs}});
 
                         private {{B}} new{{B}}() {
-                            return {{bs}}.save(new {{B}}(UUID.randomUUID(), SAMPLES));
+                            return {{bs}}.save(new {{B}}(UUID.randomUUID(), SAMPLES, null));
                         }
 
                         @Test

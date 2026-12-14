@@ -68,6 +68,10 @@ Une erreur exprimée par le domaine (`NotFoundException`, `ConflictException`, `
 notion HTTP. Traduite en statut par `ApiExceptionHandler` (ADR-0004).
 _Éviter_ : lever `ResponseStatusException` ou toute exception Spring depuis le domaine.
 
+**Version** / **verrouillage optimiste** :
+Numéro augmenté à chaque modification d'un élément (`@Version`). L'API le donne dans `ETag` et le reçoit dans
+`If-Match` : modifier une version périmée → `409`. Voir ADR-0013.
+
 **Suppression logique** :
 Un `delete` remplit `deleted_at` au lieu d'effacer la ligne ; elle disparaît de l'API mais reste en base (ADR-0009).
 _Éviter_ : « archiver » pour ce sens — `archive` est une opération métier visible, distincte de la suppression.

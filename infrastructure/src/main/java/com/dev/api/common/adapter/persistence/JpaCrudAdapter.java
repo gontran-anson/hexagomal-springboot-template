@@ -7,6 +7,7 @@ import com.dev.api.common.port.spi.CrudPersistencePort;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -52,13 +53,19 @@ public abstract class JpaCrudAdapter<M, E extends AuditableEntity, ID> implement
 
     protected abstract M toModel(E entity);
 
-    /** Contrainte violée (unicité, clé étrangère…) → {@link ConflictException} (409) plutôt qu'une erreur 500. */
+    /**
+     * Contrainte violée (unicité, clé étrangère…) ou version périmée ({@code @Version}) → {@link ConflictException}
+     * (409) plutôt qu'une erreur 500. Écrit tout de suite ({@code flush}) : l'erreur sort ici, et la version
+     * renvoyée est la nouvelle.
+     */
     @Override
     public M save(M model) {
         try {
-            return toModel(jpa.save(toEntity(model)));
+            return toModel(jpa.saveAndFlush(toEntity(model)));
         } catch (DataIntegrityViolationException e) {
             throw new ConflictException("data integrity violation: " + rootMessage(e));
+        } catch (OptimisticLockingFailureException e) {
+            throw new ConflictException("modified concurrently: read it again, then retry");
         }
     }
 

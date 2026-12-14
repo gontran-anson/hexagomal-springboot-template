@@ -29,6 +29,8 @@
   L'entité JPA reste dans `infrastructure` ; chaque colonne est nommée (`@Column(name = …)`).
 - Suppression logique partout (ADR-0009) : toute table a `deleted_at` ; une requête native ajoute
   `deleted_at IS NULL` ; une unicité = index partiel `WHERE deleted_at IS NULL`.
+- Verrouillage optimiste (ADR-0013) : le modèle porte `Long version` (`null` = pas encore enregistré) ; une
+  modification repart de la version lue (`new X(id, …, current.version())`), jamais de `null`.
 - Un changement de schéma = une **nouvelle** migration (`./hexa migration:create`) ; une migration appliquée est
   définitive et `ddl-auto` reste `validate` (ADR-0005). SQL portable : identifiants `"entre_guillemets"` en
   minuscules, types `VARCHAR(n)`, `NUMERIC(p, s)`, `DATE`, `${uuid}` `${instant}` `${boolean}` `${double}`

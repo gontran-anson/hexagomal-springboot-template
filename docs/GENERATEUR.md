@@ -25,7 +25,7 @@ C'est tout : `POST/GET/PUT/DELETE /users` fonctionnent, sont documentés dans `/
 | Élément | Règle | Exemple |
 | --- | --- | --- |
 | `<Modèle>` | PascalCase, singulier | `User`, `BlogPost` |
-| `<champ>` | camelCase. Interdits : `id` (généré automatiquement), mots-clés Java, `command`, `model`, `entity`, `request`, `page`, `size`, `createdAt`, `updatedAt` | `firstName` |
+| `<champ>` | camelCase. Interdits : `id` (généré automatiquement), mots-clés Java, `command`, `model`, `entity`, `request`, `page`, `size`, `sort`, `include`, `version`, `createdAt`, `updatedAt` | `firstName` |
 | `<Type>` | `String` `Integer` `Long` `Double` `Boolean` `BigDecimal` `LocalDate` `Instant` `UUID` | `age:Integer` |
 | `<Type>` = un modèle | **Référence** (belongsTo) vers un module déjà généré, ou vers lui-même si facultative (voir [Relations](#relations-entre-modèles)) | `author:User` |
 | `<Type>:optional` | Référence **facultative** (colonne `NULL` permise). `author:User?` aussi, entre guillemets sous zsh | `parent:Category:optional` |
@@ -48,7 +48,7 @@ plus un par référence :
 | domain | `port/spi/BlogPostPersistencePort.java` | Port SPI de persistance — étend `CrudPersistencePort<BlogPost, UUID>` |
 | domain (test) | `service/BlogPostServiceTest.java` | Tests unitaires, persistance en mémoire |
 | domain (test) | `fake/InMemoryBlogPostPersistence.java` | Persistance en mémoire, réutilisée par les tests des modules qui référencent BlogPost |
-| infrastructure | `adapter/BlogPostEntity.java` | Entité JPA (hérite de `AuditableEntity` : `created_at`, `updated_at`) |
+| infrastructure | `adapter/BlogPostEntity.java` | Entité JPA (hérite de `AuditableEntity` : `created_at`, `updated_at`) ; `version` (`@Version`, verrouillage optimiste) |
 | infrastructure | `adapter/BlogPostSpringDataRepository.java` | Repository Spring Data (package-private) |
 | infrastructure | `adapter/BlogPostJpaAdapter.java` | Adaptateur — étend `JpaCrudAdapter`, implémente le port SPI |
 | application | `controller/BlogPostRequest.java` `BlogPostResponse.java` | Contrat JSON, validation (`@NotBlank` / `@NotNull`), champs documentés (`@param`) |
@@ -67,8 +67,8 @@ Le package racine est détecté automatiquement (celui de la classe `@SpringBoot
 | --- | --- | --- | --- | --- |
 | POST | `/blog-posts` | `createBlogPost` | `201` + `Location` + corps | `400` validation, `422` référence inconnue |
 | GET | `/blog-posts?page=0&size=20&sort=-createdAt&title=…&include=…` | `listBlogPosts` | `200` page (`items`, `page`, `size`, `totalElements`, `totalPages`) ; filtres par champ : égalité (`String`, `Boolean`, `UUID`, `Integer`, `Long`, `LocalDate`, références) et bornes `…From` / `…To` (nombres, dates, `createdAt`) | `400` include ou tri inconnu |
-| GET | `/blog-posts/{id}?include=…` | `getBlogPost` | `200` | `400`, `404` |
-| PUT | `/blog-posts/{id}` | `updateBlogPost` | `200` (remplacement complet) | `400`, `404`, `422` |
+| GET | `/blog-posts/{id}?include=…` | `getBlogPost` | `200` + `ETag` (la version) | `400`, `404` |
+| PUT | `/blog-posts/{id}` (+ `If-Match: "3"` facultatif) | `updateBlogPost` | `200` (remplacement complet) + `ETag` | `400`, `404`, `409` version périmée, `422` |
 | DELETE | `/blog-posts/{id}` | `deleteBlogPost` | `204` (suppression logique) | `404`, `409` (relation `restrict`) |
 
 Toutes les erreurs sont au format `application/problem+json` (voir [OUTILS.md](OUTILS.md#1-erreurs--exceptions-métier-et-controller-advice)).
