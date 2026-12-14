@@ -15,15 +15,15 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"          # la même que <java.version> du pom.xml
           cache: maven
       # Tests unitaires, fonctionnels, règles d'architecture ; Docker est là : les tests sur les vrais services tournent.
       - run: ./mvnw -B verify
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: test-reports
