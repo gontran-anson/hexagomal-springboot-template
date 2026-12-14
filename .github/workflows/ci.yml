@@ -1,5 +1,5 @@
-# CI GitHub Actions (./hexa ci:use github) : tests à chaque push et pull request ; image publiée depuis main.
-# Image : ghcr.io/<propriétaire>/<dépôt>, étiquetée du commit et « latest » (docs/EXPLOITATION.md).
+# CI du dépôt du template : les tests seulement (une image du template ne servirait à rien).
+# Un projet créé reçoit la CI complète, avec l'image Docker : ./hexa init la pose depuis scripts/ci/.
 name: CI
 
 on:
@@ -29,33 +29,3 @@ jobs:
           name: test-reports
           path: "**/target/surefire-reports/"
 
-  image:
-    needs: verify
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=sha
-            type=raw,value=latest
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
