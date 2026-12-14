@@ -1,5 +1,5 @@
-# CI du dépôt du template : les tests seulement (une image du template ne servirait à rien).
-# Un projet créé reçoit la CI complète, avec l'image Docker : ./hexa init la pose depuis scripts/ci/.
+# CI du dépôt du template : la même que celle d'un projet (scripts/ci/github/), sans l'image Docker (une image
+# du template ne servirait à rien). Un projet créé reçoit la CI complète : ./hexa init la pose.
 name: CI
 
 on:
@@ -11,6 +11,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  TRIVY: aquasec/trivy:0.77.0
+  # Vulnérabilités bloquantes : graves, et qu'une mise à jour corrige. Risque accepté : une ligne dans .trivyignore.
+  TRIVY_ARGS: --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -21,11 +26,24 @@ jobs:
           distribution: temurin
           java-version: "17"          # la même que <java.version> du pom.xml
           cache: maven
-      # Tests unitaires, fonctionnels, règles d'architecture ; Docker est là : les tests sur les vrais services tournent.
+      # Tests unitaires, fonctionnels, règles d'architecture, hygiène du code, seuil de couverture du domaine.
       - run: ./mvnw -B verify
+      - name: Couverture
+        run: |
+          awk -F, 'NR>1 {m+=$8; c+=$9} END {printf "Couverture des lignes : %.1f %%\n", 100*c/(c+m)}' launcher/target/site/jacoco-aggregate/jacoco.csv | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: always()
         with:
-          name: test-reports
-          path: "**/target/surefire-reports/"
+          name: rapports
+          path: |
+            **/target/surefire-reports/
+            launcher/target/site/jacoco-aggregate/
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/trivy
+          key: trivy-${{ github.run_id }}
+          restore-keys: trivy-
+      # Les dépendances réellement embarquées : celles du jar construit.
+      - name: Vulnérabilités des dépendances
+        run: docker run --rm -v "$PWD:/src" -w /src -v ~/.cache/trivy:/root/.cache/trivy "$TRIVY" rootfs $TRIVY_ARGS launcher/target
 

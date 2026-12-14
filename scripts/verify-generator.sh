@@ -62,7 +62,7 @@ echo "→ ./mvnw verify (modules générés)"
 
 echo "→ Suppression"
 for r in "User posts" "Post comments" "User profile" "Post tags" "Category children" "Category comments"; do rel remove $r --yes; done
-grep -rq "hexa:begin relation" domain application infrastructure launcher && { echo "✗ repères de relation restants"; exit 1; }
+grep -rq --exclude-dir=target "hexa:begin relation" domain application infrastructure launcher && { echo "✗ repères de relation restants"; exit 1; }
 ls launcher/src/main/resources/db/migration | grep -q create_post_tags && { echo "✗ table de liaison non supprimée"; exit 1; }
 java scripts/GenerateModule.java --remove Comment --yes > /dev/null
 java scripts/GenerateModule.java --remove Profile --yes > /dev/null

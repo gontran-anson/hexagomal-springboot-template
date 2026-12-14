@@ -44,6 +44,10 @@
 		<springdoc.version>3.2.1</springdoc.version>
 		<therapi.version>0.16.0</therapi.version>
 		<scalar.version>0.12.4</scalar.version>
+		<jacoco.version>0.8.16</jacoco.version>
+		<spotless.version>3.12.0</spotless.version>
+		<!-- Part minimale des lignes du domaine couvertes par ses propres tests (docs/TESTS.md). -->
+		<coverage.domain.minimum>0.70</coverage.domain.minimum>
 		<!-- spring-boot:run ne s'exécute que dans launcher (sinon « -am » tente de lancer chaque module). -->
 		<spring-boot.run.skip>true</spring-boot.run.skip>
 	</properties>
@@ -68,4 +72,43 @@
 			</dependency>
 		</dependencies>
 	</dependencyManagement>
+
+	<build>
+		<plugins>
+			<!-- Couverture des tests (docs/TESTS.md) : mesurée dans chaque module ; seuil sur le domaine, rapport global dans launcher. -->
+			<plugin>
+				<groupId>org.jacoco</groupId>
+				<artifactId>jacoco-maven-plugin</artifactId>
+				<version>${jacoco.version}</version>
+				<executions>
+					<execution>
+						<goals>
+							<goal>prepare-agent</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+			<!-- Hygiène du code, vérifiée par ./mvnw verify : pas d'import inutile ni d'espace en fin de ligne. Corriger : ./mvnw spotless:apply -->
+			<plugin>
+				<groupId>com.diffplug.spotless</groupId>
+				<artifactId>spotless-maven-plugin</artifactId>
+				<version>${spotless.version}</version>
+				<configuration>
+					<java>
+						<removeUnusedImports/>
+						<trimTrailingWhitespace/>
+						<endWithNewline/>
+					</java>
+				</configuration>
+				<executions>
+					<execution>
+						<phase>verify</phase>
+						<goals>
+							<goal>check</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
 </project>

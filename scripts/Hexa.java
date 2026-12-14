@@ -742,21 +742,28 @@ public class Hexa {
 
     // ---------------------------------------------------------------------------------------------- ci:use
 
-    /** CI → son fichier dans le projet ; le modèle est dans scripts/ci/<ci>.yml (docs/EXPLOITATION.md). */
-    static final Map<String, String> CI = Map.of("github", ".github/workflows/ci.yml", "gitlab", ".gitlab-ci.yml");
+    /** Les CI : scripts/ci/<ci>/ contient ses fichiers, rangés comme dans le projet (docs/EXPLOITATION.md). */
+    static final List<String> CIS = List.of("github", "gitlab");
 
     static int useCi(List<String> args) throws IOException {
         String choice = args.size() == 1 ? args.get(0) : "";
-        if (!CI.containsKey(choice) && !choice.equals("none")) fail("Usage : ./hexa ci:use github | gitlab | none");
-        for (Map.Entry<String, String> ci : CI.entrySet()) {
-            Path file = ROOT.resolve(ci.getValue());
-            if (ci.getKey().equals(choice)) {
-                Files.createDirectories(file.getParent());
-                Files.copy(ROOT.resolve("scripts/ci/" + choice + ".yml"), file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                System.out.println("  + " + ci.getValue());
-            } else if (Files.deleteIfExists(file)) {
-                System.out.println("  - " + ci.getValue());
-                for (Path dir = file.getParent(); !dir.equals(ROOT) && isEmptyDir(dir); dir = dir.getParent()) Files.delete(dir);
+        if (!CIS.contains(choice) && !choice.equals("none")) fail("Usage : ./hexa ci:use github | gitlab | none");
+        for (String ci : CIS) {
+            Path templates = ROOT.resolve("scripts/ci/" + ci);
+            List<Path> files;
+            try (Stream<Path> walk = Files.walk(templates)) {
+                files = walk.filter(Files::isRegularFile).map(templates::relativize).sorted().toList();
+            }
+            for (Path relative : files) {
+                Path file = ROOT.resolve(relative.toString());
+                if (ci.equals(choice)) {
+                    Files.createDirectories(file.getParent());
+                    Files.copy(templates.resolve(relative), file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    System.out.println("  + " + relative);
+                } else if (Files.deleteIfExists(file)) {
+                    System.out.println("  - " + relative);
+                    for (Path dir = file.getParent(); !dir.equals(ROOT) && isEmptyDir(dir); dir = dir.getParent()) Files.delete(dir);
+                }
             }
         }
         return 0;

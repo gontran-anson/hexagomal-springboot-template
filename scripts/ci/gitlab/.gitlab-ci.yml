@@ -1,0 +1,99 @@
+# CI GitLab (./hexa ci:use gitlab) — docs/EXPLOITATION.md
+#   chaque push et merge request : tests, couverture, vulnérabilités des dépendances ;
+#   sur la branche par défaut, si tout passe : image Docker analysée puis publiée sur le registre du projet ;
+#   pipeline planifié (CI/CD › Schedules) : Renovate ouvre les merge requests de mise à jour des dépendances.
+# Runners : Docker-in-Docker (services docker:dind) — le cas des runners partagés de gitlab.com.
+
+stages: [verify, scan, image]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+variables:
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  # Testcontainers parle au Docker du service dind : les tests sur les vrais services tournent.
+  DOCKER_HOST: "tcp://docker:2375"
+  DOCKER_TLS_CERTDIR: ""
+  TESTCONTAINERS_HOST_OVERRIDE: "docker"
+  # Vulnérabilités bloquantes : graves, et qu'une mise à jour corrige. Risque accepté : une ligne dans .trivyignore.
+  TRIVY_ARGS: "--scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --cache-dir .trivycache"
+
+.on-push:
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+verify:
+  stage: verify
+  extends: .on-push
+  image: eclipse-temurin:17-jdk      # la même version que <java.version> du pom.xml
+  services:
+    - docker:27-dind
+  cache:
+    key: maven
+    paths: [.m2/repository]
+  script:
+    # Tests unitaires, fonctionnels, règles d'architecture, hygiène du code, seuil de couverture du domaine.
+    - ./mvnw -B verify
+    - |
+      awk -F, 'NR>1 {m+=$8; c+=$9} END {printf "Couverture des lignes : %.1f %%\n", 100*c/(c+m)}' launcher/target/site/jacoco-aggregate/jacoco.csv
+  coverage: '/Couverture des lignes : ([0-9.]+) %/'
+  artifacts:
+    when: always
+    paths:
+      - launcher/target/*.jar
+      - launcher/target/site/jacoco-aggregate/
+    reports:
+      junit: "**/target/surefire-reports/TEST-*.xml"
+      coverage_report:
+        coverage_format: jacoco
+        path: launcher/target/site/jacoco-aggregate/jacoco.xml
+
+# Les dépendances réellement embarquées : celles du jar construit.
+vulnerabilities:
+  stage: scan
+  extends: .on-push
+  needs: [verify]
+  image:
+    name: aquasec/trivy:0.77.0
+    entrypoint: [""]
+  cache:
+    key: trivy
+    paths: [.trivycache]
+  script:
+    - trivy rootfs $TRIVY_ARGS launcher/target
+
+image:
+  stage: image
+  image: docker:27
+  services:
+    - docker:27-dind
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+  cache:
+    key: trivy
+    paths: [.trivycache]
+  script:
+    - docker build -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" -t "$CI_REGISTRY_IMAGE:latest" .
+    # Le système de l'image (JRE, paquets) : rien n'est publié s'il a une faille grave corrigible.
+    - apk add --no-cache trivy
+    - trivy image $TRIVY_ARGS "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker push --all-tags "$CI_REGISTRY_IMAGE"
+
+# Mises à jour des dépendances (renovate.json). Une fois : un jeton d'accès du projet (rôle Developer, portée api,
+# write_repository) dans la variable RENOVATE_TOKEN, puis un pipeline planifié (ex. chaque lundi).
+renovate:
+  stage: verify
+  image: renovate/renovate:45
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $RENOVATE_TOKEN
+  variables:
+    RENOVATE_PLATFORM: gitlab
+    RENOVATE_ENDPOINT: $CI_API_V4_URL
+    RENOVATE_REPOSITORIES: $CI_PROJECT_PATH
+  script:
+    - renovate

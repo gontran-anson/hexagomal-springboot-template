@@ -113,6 +113,16 @@ Les cas limites vont dans les tests unitaires.
 `ArchitectureTest` rend les règles de [ARCHITECTURE.md §6](ARCHITECTURE.md#6-les-règles-vérifiées-automatiquement)
 exécutables. Une nouvelle règle = un champ `@ArchTest` de plus.
 
+## Couverture et hygiène, vérifiées par `./mvnw verify`
+
+- **Couverture du domaine** : ses propres tests (sans Spring) doivent couvrir au moins 70 % de ses lignes, sinon
+  le build échoue. Les règles métier vivent là : c'est le seul seuil. Le changer : `coverage.domain.minimum` dans
+  le `pom.xml` racine. Rapport : `domain/target/site/jacoco/index.html`.
+- **Couverture globale**, tous tests confondus (fonctionnels compris), sans seuil :
+  `launcher/target/site/jacoco-aggregate/index.html`. La CI l'affiche à chaque build.
+- **Hygiène** (Spotless) : pas d'import inutile, pas d'espace en fin de ligne, une ligne vide finale. Corriger
+  d'un coup : `./mvnw spotless:apply`. La mise en forme commune des éditeurs vient de `.editorconfig`.
+
 ## Conventions
 
 - Nom des méthodes de test : la phrase du comportement attendu, en `snake_case`

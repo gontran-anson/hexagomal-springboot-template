@@ -1,0 +1,89 @@
+# CI GitHub Actions (./hexa ci:use github) — docs/EXPLOITATION.md
+#   chaque push et pull request : tests, couverture, vulnérabilités des dépendances ;
+#   sur main, si tout passe : image Docker analysée puis publiée sur ghcr.io/<propriétaire>/<dépôt>.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY: aquasec/trivy:0.77.0
+  # Vulnérabilités bloquantes : graves, et qu'une mise à jour corrige. Risque accepté : une ligne dans .trivyignore.
+  TRIVY_ARGS: --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"          # la même que <java.version> du pom.xml
+          cache: maven
+      # Tests unitaires, fonctionnels, règles d'architecture, hygiène du code, seuil de couverture du domaine.
+      - run: ./mvnw -B verify
+      - name: Couverture
+        run: |
+          awk -F, 'NR>1 {m+=$8; c+=$9} END {printf "Couverture des lignes : %.1f %%\n", 100*c/(c+m)}' launcher/target/site/jacoco-aggregate/jacoco.csv | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: rapports
+          path: |
+            **/target/surefire-reports/
+            launcher/target/site/jacoco-aggregate/
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/trivy
+          key: trivy-${{ github.run_id }}
+          restore-keys: trivy-
+      # Les dépendances réellement embarquées : celles du jar construit.
+      - name: Vulnérabilités des dépendances
+        run: docker run --rm -v "$PWD:/src" -w /src -v ~/.cache/trivy:/root/.cache/trivy "$TRIVY" rootfs $TRIVY_ARGS launcher/target
+
+  image:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha
+            type=raw,value=latest
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Le système de l'image (JRE, paquets) : rien n'est publié s'il a une faille grave corrigible.
+      - name: Vulnérabilités de l'image
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src" -w /src "$TRIVY" image $TRIVY_ARGS "$(echo "$TAGS" | head -1)"
+      - name: Publication
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: for tag in $TAGS; do docker push "$tag"; done

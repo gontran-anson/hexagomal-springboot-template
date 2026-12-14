@@ -382,7 +382,7 @@ public class GenerateModule {
 
         for (Map.Entry<Path, String> file : files.entrySet()) {
             Files.createDirectories(file.getKey().getParent());
-            Files.writeString(file.getKey(), file.getValue());
+            Files.writeString(file.getKey(), file.getValue().replaceAll("(?m)[ \\t]+$", ""));   // hygiène (Spotless)
             System.out.println("  + " + root.relativize(file.getKey()));
         }
         if ("public".equals(access)) addPublicPaths();
@@ -937,8 +937,8 @@ public class GenerateModule {
                 + "\n * @param version version, augmentée à chaque modification : la renvoyer dans {@code If-Match} pour modifier. Ex. {@code 0}"
                 + join(refFields, f -> "\n * @param " + f.relation() + " le " + f.ref() + " référencé, présent si inclus ({@code ?include="
                 + f.relation() + "})", "");
-        List<String> extra = new ArrayList<>(List.of("{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID", "java.util.function.Function",
-                "com.fasterxml.jackson.annotation.JsonInclude"));
+        List<String> extra = new ArrayList<>(List.of("{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID", "java.util.function.Function"));
+        if (!refFields.isEmpty()) extra.add("com.fasterxml.jackson.annotation.JsonInclude");
         for (String r : refModels) extra.add("{{BASE}}." + r.toLowerCase() + ".controller." + r + "Response");
         return render("""
                 package {{BASE}}.{{pkg}}.controller;
@@ -1950,7 +1950,7 @@ public class GenerateModule {
             }
             for (Map.Entry<Path, String> f : files.entrySet()) {
                 Files.createDirectories(f.getKey().getParent());
-                Files.writeString(f.getKey(), f.getValue());
+                Files.writeString(f.getKey(), f.getValue().replaceAll("(?m)[ \\t]+$", ""));   // hygiène (Spotless)
                 System.out.println("  + " + root.relativize(f.getKey()));
             }
 
@@ -2995,13 +2995,19 @@ public class GenerateModule {
                 + ") relations.apply(\"" + name + "\")\n                // hexa:end relation-" + name + "\n" + valuesAnchor);
         Matcher docEnd = Pattern.compile("(?m)^ \\*/\\R(?=public record)").matcher(text);
         if (docEnd.find()) text = text.substring(0, docEnd.start()) + " * @param " + name + " " + doc + "\n" + text.substring(docEnd.start());
-        for (String i : imports) {
+        for (String i : concat(imports, "com.fasterxml.jackson.annotation.JsonInclude")) {
             String line = "import " + i + ";\n";
             if (text.contains(line)) continue;
             int at = text.indexOf("\n\n", text.indexOf("package ")) + 2;
             text = text.substring(0, at) + line + text.substring(at);
         }
         Files.writeString(response, sortImports(text));
+    }
+
+    static List<String> concat(List<String> list, String more) {
+        List<String> all = new ArrayList<>(list);
+        all.add(more);
+        return all;
     }
 
     /** Trie le bloc d'imports (non statiques) d'un fichier. */

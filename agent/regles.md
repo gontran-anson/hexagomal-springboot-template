@@ -66,6 +66,8 @@
 - Test unitaire de service : sans Spring, avec des faux en mémoire (`InMemoryCrudPersistence`,
   `fake/InMemory<M>Persistence`, `InMemoryObjectStorage`…), sans mocks.
 - Test fonctionnel d'endpoint : `extends FunctionalTest`, en HTTP sur l'application réelle (H2 en mémoire).
+- Une règle métier ajoutée vient avec son test unitaire : le domaine garde 70 % de lignes couvertes par ses
+  propres tests (sinon `./mvnw verify` échoue). Imports inutiles ou espaces en fin de ligne : `./mvnw spotless:apply`.
 
 ## Outillage
 

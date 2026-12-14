@@ -1,0 +1,12 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "packageRules": [
+    {
+      "description": "Versions mineures et correctives groupées : une merge request par semaine",
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "mineures",
+      "schedule": ["before 6am on monday"]
+    }
+  ]
+}

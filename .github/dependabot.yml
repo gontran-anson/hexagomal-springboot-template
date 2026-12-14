@@ -1,0 +1,19 @@
+# Mises à jour des dépendances (docs/EXPLOITATION.md) : une pull request par semaine et par écosystème ;
+# les versions mineures et correctives groupées. La CI les teste comme les autres.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      mineures:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
