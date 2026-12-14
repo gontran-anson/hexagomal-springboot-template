@@ -60,14 +60,27 @@ public class GenerateModule {
             "synchronized", "this", "throw", "throws", "transient", "try", "void", "volatile", "while", "record", "var",
             "yield", "true", "false", "null", "command", "model", "entity", "request", "page", "size", "createdAt", "updatedAt");
 
-    /** @param ref le modèle référencé ({@code User}), ou {@code null} pour un champ simple */
-    record Field(String name, String type, String ref, String refTable) {
+    /**
+     * @param ref      le modèle référencé ({@code User}), ou {@code null} pour un champ simple
+     * @param optional référence facultative ({@code author:User?}) : colonne NULL permise
+     */
+    record Field(String name, String type, String ref, String refTable, boolean optional) {
         Type t() {
             return ref != null ? REFERENCE : TYPES.get(type);
         }
 
         String column() {
             return separated(name, "_");
+        }
+
+        /** {@code authorId} → {@code author} : le nom de la relation (?include=author). */
+        String relation() {
+            return name.substring(0, name.length() - 2);
+        }
+
+        /** {@code authorId} → {@code Author}. */
+        String Relation() {
+            return Character.toUpperCase(name.charAt(0)) + name.substring(1, name.length() - 2);
         }
     }
 
@@ -79,6 +92,11 @@ public class GenerateModule {
             Types : %s, ou le nom d'un modèle déjà généré (référence)""".formatted(String.join(" ", TYPES.keySet()));
 
     public static void main(String[] args) throws IOException {
+        if (args.length > 0 && args[0].equals("--relation")) {
+            Path root = Path.of("").toAbsolutePath();
+            relation(root, basePackage(root), List.of(args).subList(1, args.length));
+            return;
+        }
         List<String> positional = new ArrayList<>();
         String plural = null, access = null;
         boolean remove = false, yes = false;
@@ -114,22 +132,36 @@ public class GenerateModule {
         List<Field> fields = new ArrayList<>();
         for (String spec : positional.subList(1, positional.size())) {
             String[] parts = spec.split(":");
-            if (parts.length != 2) fail("Champ invalide « " + spec + " » : forme attendue nom:Type.\n" + USAGE);
-            String name = parts[0], type = parts[1];
+            // Référence facultative : author:User:optional (ou "author:User?", entre guillemets sous zsh).
+            boolean optionalSuffix = parts.length == 3 && parts[2].equals("optional");
+            if (parts.length != 2 && !optionalSuffix) fail("Champ invalide « " + spec + " » : forme attendue nom:Type.\n" + USAGE);
+            String name = parts[0], type = parts[1] + (optionalSuffix ? "?" : "");
             if (!name.matches("[a-z][A-Za-z0-9]*")) fail("Nom de champ invalide « " + name + " » : camelCase attendu.");
 
             Field field;
-            if (TYPES.containsKey(type)) {
-                field = new Field(name, type, null, null);
-            } else if (type.matches("[A-Z][A-Za-z0-9]*")) {
-                if (type.equals(model)) fail("Auto-référence (« " + spec + " ») non prise en charge : voir docs/GENERATEUR.md.");
-                Path refEntity = src(root, base, type.toLowerCase(), "infrastructure", "main", "adapter/" + type + "Entity");
-                if (!Files.exists(refEntity)) {
-                    fail("Référence « " + spec + " » : le modèle " + type + " n'existe pas (générez-le d'abord).\n" + USAGE);
+            boolean optional = type.endsWith("?");
+            if (optional) type = type.substring(0, type.length() - 1);
+            if (TYPES.containsKey(type) && !optional) {
+                field = new Field(name, type, null, null, false);
+            } else if (type.matches("[A-Z][A-Za-z0-9]*") && !TYPES.containsKey(type)) {
+                String refTable;
+                if (type.equals(model)) {
+                    // Auto-référence (parent:Category?) : obligatoire, la 1re ligne ne pourrait jamais être créée.
+                    if (!optional) fail("Auto-référence « " + spec + " » : forcément facultative, écrire " + spec + ":optional");
+                    refTable = separated(plural != null ? plural : plural(model), "_");
+                } else {
+                    Path refEntity = src(root, base, type.toLowerCase(), "infrastructure", "main", "adapter/" + type + "Entity");
+                    if (!Files.exists(refEntity)) {
+                        fail("Référence « " + spec + " » : le modèle " + type + " n'existe pas (générez-le d'abord).\n" + USAGE);
+                    }
+                    refTable = tableOf(refEntity);
                 }
                 // author:User → champ authorId ; authorId:User aussi.
                 String refName = (name.endsWith("Id") ? name.substring(0, name.length() - 2) : name) + "Id";
-                field = new Field(refName, "UUID", type, tableOf(refEntity));
+                field = new Field(refName, "UUID", type, refTable, optional);
+            } else if (optional) {
+                fail("« " + spec + " » : seule une référence peut être facultative (author:User:optional).");
+                return;
             } else {
                 fail("Type inconnu « " + type + " ».\n" + USAGE);
                 return;
@@ -139,6 +171,12 @@ public class GenerateModule {
             fields.add(field);
         }
 
+        // Noms de classes uniques dans toute l'API (beans Spring, DTO : ADR-0003) — ex. Profile avec l'outil auth.
+        try (Stream<Path> walk = Files.walk(root.resolve("application/src/main/java"))) {
+            List<String> taken = walk.filter(p -> Set.of(model + "Controller.java", model + "Response.java", model + "Request.java")
+                    .contains(p.getFileName().toString())).map(p -> root.relativize(p).toString()).toList();
+            if (!taken.isEmpty()) fail("Le nom « " + model + " » est déjà pris : " + String.join(", ", taken) + " — choisir un autre nom.");
+        }
         new GenerateModule(root, base, model, plural != null ? plural : plural(model), fields, access(root, model, access)).run();
     }
 
@@ -192,7 +230,8 @@ public class GenerateModule {
         this.model = model;
         this.fields = fields;
         this.refFields = fields.stream().filter(f -> f.ref() != null).toList();
-        this.refModels = refFields.stream().map(Field::ref).distinct().toList();
+        // Modèles référencés, hors auto-référence (qui passe par la persistance du modèle lui-même).
+        this.refModels = refFields.stream().map(Field::ref).filter(r -> !r.equals(model)).distinct().toList();
 
         vars.put("BASE", basePackage);
         vars.put("M", model);
@@ -206,15 +245,17 @@ public class GenerateModule {
         String wrap = fields.size() > 3 ? ",\n        " : ", ";
         String open = fields.size() > 3 ? "\n        " : "";
         vars.put("recordParams", open + join(fields, f -> f.type() + " " + f.name(), wrap));
-        vars.put("validatedParams", open + join(fields, f -> "@" + f.t().constraint() + " " + f.type() + " " + f.name(), wrap));
+        vars.put("validatedParams", open + join(fields, f -> (f.optional() ? "" : "@" + f.t().constraint() + " ") + f.type() + " " + f.name(), wrap));
         vars.put("args", join(fields, Field::name, ", "));
         vars.put("commandArgs", join(fields, f -> "command." + f.name() + "()", ", "));
         vars.put("modelArgs", join(fields, f -> "model." + f.name() + "()", ", "));
-        vars.put("requireNonNull", join(fields, f -> "        Objects.requireNonNull(" + f.name() + ", \"" + f.name() + "\");", "\n"));
-        vars.put("entityFields", join(fields, f -> "    @Column(name = \"" + f.column() + "\", nullable = false)\n    private " + f.type() + " " + f.name() + ";", "\n\n"));
+        vars.put("requireNonNull", join(fields.stream().filter(f -> !f.optional()).toList(),
+                f -> "        Objects.requireNonNull(" + f.name() + ", \"" + f.name() + "\");", "\n"));
+        vars.put("entityFields", join(fields, f -> "    @Column(name = \"" + f.column() + "\"" + (f.optional() ? "" : ", nullable = false")
+                + ")\n    private " + f.type() + " " + f.name() + ";", "\n\n"));
         vars.put("entityAssign", join(fields, f -> "        this." + f.name() + " = " + f.name() + ";", "\n"));
-        vars.put("javaSamples", join(fields, f -> f.t().javaSample(), ", "));
-        vars.put("jsonBody", "{" + join(fields, f -> "\"" + f.name() + "\": " + f.t().jsonSample(), ", ") + "}");
+        vars.put("javaSamples", join(fields, f -> f.optional() ? "null" : f.t().javaSample(), ", "));
+        vars.put("jsonBody", "{" + join(fields, f -> "\"" + f.name() + "\": " + (f.optional() ? "null" : f.t().jsonSample()), ", ") + "}");
         vars.put("fieldNames", join(fields, f -> "\"" + f.name() + "\"", ", "));
         vars.put("firstField", fields.get(0).name());
 
@@ -224,10 +265,15 @@ public class GenerateModule {
         vars.put("refCtorFields", join(refModels, r -> "    private final " + r + "PersistencePort " + persistence(r) + ";\n", ""));
         vars.put("refCtorAssign", join(refModels, r -> "\n        this." + persistence(r) + " = " + persistence(r) + ";", ""));
         vars.put("refArgs", join(refModels, r -> ", " + persistence(r), ""));
-        vars.put("refFakeArgs", join(refModels, r -> ", new InMemory" + r + "Persistence()", ""));
-        vars.put("refChecks", join(refFields, f -> "        if (!" + persistence(f.ref()) + ".existsById(command." + f.name() + "())) {\n"
+        vars.put("refFakeArgs", join(refModels, r -> ", new InMemory" + r + "Persistence().knowing(KNOWN_REFERENCE)", ""));
+        vars.put("refChecks", join(refFields, f -> "        if (" + (f.optional() ? "command." + f.name() + "() != null && " : "")
+                + "!" + persistenceOf(f) + ".existsById(command." + f.name() + "())) {\n"
                 + "            throw new BusinessRuleException(\"" + f.ref() + " \" + command." + f.name() + "() + \" does not exist\");\n"
                 + "        }\n", ""));
+        // Auto-référence : un élément ne peut pas être son propre parent.
+        vars.put("selfChecks", join(refFields.stream().filter(f -> f.ref().equals(model)).toList(),
+                f -> "        if (id.equals(command." + f.name() + "())) throw new BusinessRuleException(\"" + model
+                        + " cannot reference itself\");\n", ""));
         // --- Accès (outil auth) ----------------------------------------------------------------------
         String role = separated(model, "-");
         for (String action : List.of("read", "create", "update", "delete")) {
@@ -235,7 +281,8 @@ public class GenerateModule {
             vars.put(key, "roles".equals(access) ? "@PreAuthorize(\"hasAuthority('" + role + ":" + action + "')\")\n    " : "");
         }
         vars.put("role", role);
-        vars.put("bodyArgs", refFields.isEmpty() ? "" : ".formatted(" + join(refFields, f -> f.ref() + "CrudTest.createOne(api)", ", ") + ")");
+        vars.put("includeDoc", includeDoc(refFields.stream().map(Field::relation).toList()));
+        vars.put("bodyArgs", requiredRefs().isEmpty() ? "" : ".formatted(" + join(requiredRefs(), f -> f.ref() + "CrudTest.createOne(api)", ", ") + ")");
     }
 
     void run() throws IOException {
@@ -247,6 +294,7 @@ public class GenerateModule {
         files.put(src("domain", "main", "port/spi/" + M + "PersistencePort"), persistencePort());
         files.put(src("domain", "main", "service/" + M + "Service"), service());
         files.put(src("domain", "test", "service/" + M + "ServiceTest"), serviceTest());
+        files.put(src("domain", "test", "fake/InMemory" + M + "Persistence"), fake());
 
         files.put(src("infrastructure", "main", "adapter/" + M + "Entity"), entity());
         files.put(src("infrastructure", "main", "adapter/" + M + "SpringDataRepository"), springDataRepository());
@@ -255,6 +303,8 @@ public class GenerateModule {
         files.put(src("application", "main", "controller/" + M + "Request"), request());
         files.put(src("application", "main", "controller/" + M + "Response"), response());
         files.put(src("application", "main", "controller/" + M + "Controller"), controller());
+        files.put(src("application", "main", "controller/" + M + "Includes"), includes());
+        for (Field f : refFields) files.put(src("application", "main", "controller/" + M + f.Relation() + "Relation"), belongsTo(f));
 
         files.put(src("launcher", "main", M + "Configuration"), configuration());
         files.put(src("launcher", "test", M + "CrudTest"), functionalTest());
@@ -350,11 +400,22 @@ public class GenerateModule {
                     /** Remplacement complet. Inconnu → 404 ; référence inconnue → 422. */
                     {{M}} update(UUID id, Command command);
 
-                    /** Inconnu → 404 ; encore référencé ailleurs → 409. */
+                    /** Inconnu → 404. Règles des relations (cascade, refus → 409) appliquées d'abord. */
                     void delete(UUID id);
-                }
-                """, imports(true, "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery",
-                "{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID"));
+
+                    /** Plusieurs {{M}} par identifiant (inconnus et supprimés ignorés) : pour charger une relation en lot. */
+                    List<{{M}}> getAll(Collection<UUID> ids);
+                {{listByPorts}}}
+                """.replace("{{listByPorts}}", join(refFields, f -> """
+
+                    // relation: %1$s → %2$s
+                    /** Les {{Ms}} de ces %2$s, en lot (preload de la relation inverse). */
+                    List<{{M}}> listBy%3$s(Collection<UUID> %1$ss);
+
+                    /** Les {{Ms}} de ces %2$s, page par page (sous-ressource). */
+                    Page<{{M}}> listBy%3$s(Collection<UUID> %1$ss, PageQuery query);
+                """.formatted(f.name(), f.ref(), f.Relation()), "")), imports(true, "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery",
+                "{{BASE}}.{{pkg}}.model.{{M}}", "java.util.Collection", "java.util.List", "java.util.UUID"));
     }
 
     String persistencePort() {
@@ -367,8 +428,17 @@ public class GenerateModule {
                  * Implémenté dans infrastructure par {@code {{M}}JpaAdapter}. Requêtes métier (findByEmail…) : ici.
                  */
                 public interface {{M}}PersistencePort extends CrudPersistencePort<{{M}}, UUID> {
-                }
-                """, imports(false, "{{BASE}}.common.port.spi.CrudPersistencePort", "{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID"));
+                {{finders}}}
+                """.replace("{{finders}}", join(refFields, f -> """
+
+                    List<{{M}}> findAllBy%1$sIn(Collection<UUID> %2$ss);
+
+                    Page<{{M}}> findBy%1$sIn(Collection<UUID> %2$ss, PageQuery query);
+                """.formatted(capitalize(f.name()), f.name()), "")),
+                imports(false, refFields.isEmpty()
+                        ? new String[]{"{{BASE}}.common.port.spi.CrudPersistencePort", "{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID"}
+                        : new String[]{"{{BASE}}.common.port.spi.CrudPersistencePort", "{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID",
+                        "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery", "java.util.Collection", "java.util.List"}));
     }
 
     String service() {
@@ -380,9 +450,11 @@ public class GenerateModule {
                 public final class {{M}}Service implements {{M}}ServicePort {
 
                     private final {{M}}PersistencePort {{ms}};
+                    private final DeletionRulesPort deletions;
                 {{refCtorFields}}
-                    public {{M}}Service({{M}}PersistencePort {{ms}}{{refCtorParams}}) {
-                        this.{{ms}} = {{ms}};{{refCtorAssign}}
+                    public {{M}}Service({{M}}PersistencePort {{ms}}, DeletionRulesPort deletions{{refCtorParams}}) {
+                        this.{{ms}} = {{ms}};
+                        this.deletions = deletions;{{refCtorAssign}}
                     }
 
                     @Override
@@ -403,35 +475,77 @@ public class GenerateModule {
                     @Override
                     public {{M}} update(UUID id, Command command) {
                         if (!{{ms}}.existsById(id)) throw new NotFoundException("{{M}}", id);
-                {{refChecks}}        return {{ms}}.save(new {{M}}(id, {{commandArgs}}));
+                {{selfChecks}}{{refChecks}}        return {{ms}}.save(new {{M}}(id, {{commandArgs}}));
                     }
 
                     @Override
                     public void delete(UUID id) {
                         if (!{{ms}}.existsById(id)) throw new NotFoundException("{{M}}", id);
-                        {{ms}}.deleteById(id);
+                        deletions.delete("{{M}}", id, () -> {{ms}}.deleteById(id));
                     }
-                }
-                """, imports(false, withRefs("{{BASE}}.common.exception.NotFoundException", "{{BASE}}.common.model.Page",
+
+                    @Override
+                    public List<{{M}}> getAll(Collection<UUID> ids) {
+                        return {{ms}}.findAllByIds(ids);
+                    }
+                {{listBy}}}
+                """.replace("{{listBy}}", join(refFields, f -> """
+
+                    @Override
+                    public List<{{M}}> listBy%1$s(Collection<UUID> %2$ss) {
+                        return %2$ss.isEmpty() ? List.of() : {{ms}}.findAllBy%3$sIn(%2$ss);
+                    }
+
+                    @Override
+                    public Page<{{M}}> listBy%1$s(Collection<UUID> %2$ss, PageQuery query) {
+                        return %2$ss.isEmpty() ? new Page<>(List.of(), query.page(), query.size(), 0) : {{ms}}.findBy%3$sIn(%2$ss, query);
+                    }
+                """.formatted(f.Relation(), f.name(), capitalize(f.name())), "")),
+                imports(false, withRefs("{{BASE}}.common.exception.NotFoundException", "{{BASE}}.common.model.Page",
                 "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{pkg}}.model.{{M}}", "{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort",
-                "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "java.util.UUID")));
+                "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "{{BASE}}.common.port.spi.DeletionRulesPort",
+                "java.util.Collection", "java.util.List", "java.util.UUID")));
+    }
+
+    /** Fausse persistance de {{M}}, réutilisée par les tests des modules qui le référencent. */
+    String fake() {
+        return render("""
+                package {{BASE}}.{{pkg}}.fake;
+
+                %s
+                /** Persistance de {{M}} en mémoire pour les tests unitaires (générée) ; {@code knowing(id)} : une référence valide. */
+                public class InMemory{{M}}Persistence extends InMemoryCrudPersistence<{{M}}, UUID> implements {{M}}PersistencePort {
+
+                    public InMemory{{M}}Persistence() {
+                        super({{M}}::id);
+                    }
+
+                    @Override
+                    public InMemory{{M}}Persistence knowing(UUID id) {
+                        super.knowing(id);
+                        return this;
+                    }
+                {{fakeFinders}}}
+                """.replace("{{fakeFinders}}", join(refFields, f -> """
+
+                    @Override
+                    public List<{{M}}> findAllBy%1$sIn(Collection<UUID> %2$ss) {
+                        return stored().stream().filter(m -> %2$ss.contains(m.%2$s())).toList();
+                    }
+
+                    @Override
+                    public Page<{{M}}> findBy%1$sIn(Collection<UUID> %2$ss, PageQuery query) {
+                        return page(findAllBy%1$sIn(%2$ss), query);
+                    }
+                """.formatted(capitalize(f.name()), f.name()), "")), imports(false, refFields.isEmpty()
+                ? new String[]{"{{BASE}}.common.fake.InMemoryCrudPersistence", "{{BASE}}.{{pkg}}.model.{{M}}",
+                "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "java.util.UUID"}
+                : new String[]{"{{BASE}}.common.fake.InMemoryCrudPersistence", "{{BASE}}.{{pkg}}.model.{{M}}",
+                "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "java.util.UUID", "{{BASE}}.common.model.Page",
+                "{{BASE}}.common.model.PageQuery", "java.util.Collection", "java.util.List"}));
     }
 
     String serviceTest() {
-        String refFakes = join(refModels, r -> """
-
-                    /** Fausse persistance de {{R}} : connaît KNOWN_REFERENCE, et tout ce qu'on y enregistre. */
-                    static class InMemory{{R}}Persistence extends InMemoryCrudPersistence<{{R}}, UUID> implements {{R}}PersistencePort {
-                        InMemory{{R}}Persistence() {
-                            super({{R}}::id);
-                        }
-
-                        @Override
-                        public boolean existsById(UUID id) {
-                            return KNOWN_REFERENCE.equals(id) || super.existsById(id);
-                        }
-                    }
-                """.replace("{{R}}", r), "");
         String refTest = refFields.isEmpty() ? "" : """
 
                     @Test
@@ -441,15 +555,28 @@ public class GenerateModule {
                                 .hasMessageContaining("{{firstRef}}");
                     }
                 """.replace("{{badRefSamples}}", badRefSamples()).replace("{{firstRef}}", refFields.get(0).ref());
+        String listByTests = join(refFields, f -> """
+
+                    @Test
+                    void list_by_%1$s_returns_its_{{ms}}() {
+                        {{M}} created = {{ms}}.save(new {{M}}(UUID.randomUUID(), %3$s));
+
+                        assertThat(service.listBy%2$s(List.of(KNOWN_REFERENCE))).containsExactly(created);
+                        assertThat(service.listBy%2$s(List.of(KNOWN_REFERENCE), PageQuery.of(0, 10)).items()).containsExactly(created);
+                        assertThat(service.listBy%2$s(List.of())).isEmpty();
+                    }
+                """.formatted(separated(f.relation(), "_"), f.Relation(),
+                join(fields, g -> g == f ? "KNOWN_REFERENCE" : g.optional() ? "null" : g.t().javaSample(), ", ")), "");
         List<String> extra = new ArrayList<>(List.of("{{BASE}}.common.exception.NotFoundException", "{{BASE}}.common.model.Page",
-                "{{BASE}}.common.model.PageQuery", "{{BASE}}.common.fake.InMemoryCrudPersistence", "{{BASE}}.{{pkg}}.model.{{M}}",
-                "{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort.Command", "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort",
-                "org.junit.jupiter.api.Test", "java.util.UUID"));
-        for (String r : refModels) {
-            extra.add("{{BASE}}." + r.toLowerCase() + ".model." + r);
-            extra.add("{{BASE}}." + r.toLowerCase() + ".port.spi." + r + "PersistencePort");
+                "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{pkg}}.model.{{M}}", "{{BASE}}.{{pkg}}.fake.InMemory{{M}}Persistence",
+                "{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort.Command", "org.junit.jupiter.api.Test", "java.util.UUID"));
+        for (String r : refModels) extra.add("{{BASE}}." + r.toLowerCase() + ".fake.InMemory" + r + "Persistence");
+        if (!refFields.isEmpty()) {
+            extra.add("{{BASE}}.common.exception.BusinessRuleException");
+            extra.add("java.util.List");
         }
-        if (!refFields.isEmpty()) extra.add("{{BASE}}.common.exception.BusinessRuleException");
+        // Auto-référence : KNOWN_REFERENCE doit exister dans la persistance du modèle lui-même.
+        vars.put("self", refFields.stream().anyMatch(f -> f.ref().equals(model)) ? ".knowing(KNOWN_REFERENCE)" : "");
 
         return render("""
                 package {{BASE}}.{{pkg}}.service;
@@ -463,15 +590,8 @@ public class GenerateModule {
 
                     static final UUID KNOWN_REFERENCE = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
 
-                    static class InMemory{{M}}Persistence extends InMemoryCrudPersistence<{{M}}, UUID> implements {{M}}PersistencePort {
-                        InMemory{{M}}Persistence() {
-                            super({{M}}::id);
-                        }
-                    }
-                """ + refFakes + """
-
-                    private final InMemory{{M}}Persistence {{ms}} = new InMemory{{M}}Persistence();
-                    private final {{M}}Service service = new {{M}}Service({{ms}}{{refFakeArgs}});
+                    private final InMemory{{M}}Persistence {{ms}} = new InMemory{{M}}Persistence(){{self}};
+                    private final {{M}}Service service = new {{M}}Service({{ms}}, (model, id, deletion) -> deletion.run(){{refFakeArgs}});
 
                     private {{M}} create() {
                         return service.create(new Command({{javaSamples}}));
@@ -504,6 +624,13 @@ public class GenerateModule {
                     }
 
                     @Test
+                    void get_all_ignores_unknown_ids() {
+                        {{M}} created = create();
+
+                        assertThat(service.getAll(java.util.List.of(created.id(), UUID.randomUUID()))).containsExactly(created);
+                    }
+
+                    @Test
                     void update_replaces_the_data_and_keeps_the_id() {
                         {{M}} created = create();
 
@@ -532,7 +659,7 @@ public class GenerateModule {
                     void delete_of_an_unknown_id_is_not_found() {
                         assertThatThrownBy(() -> service.delete(UUID.randomUUID())).isInstanceOf(NotFoundException.class);
                     }
-                """ + refTest + """
+                """ + refTest + listByTests + """
                 }
                 """, imports(true, extra.toArray(String[]::new)));
     }
@@ -584,8 +711,17 @@ public class GenerateModule {
                 %s
                 /** Repository Spring Data (généré). Détail technique de l'adaptateur : invisible du domaine. */
                 interface {{M}}SpringDataRepository extends JpaRepository<{{M}}Entity, UUID> {
-                }
-                """, imports(false, "org.springframework.data.jpa.repository.JpaRepository", "java.util.UUID"));
+                {{repoFinders}}}
+                """.replace("{{repoFinders}}", join(refFields, f -> """
+
+                    List<{{M}}Entity> findAllBy%1$sIn(Collection<UUID> %2$ss);
+
+                    Page<{{M}}Entity> findBy%1$sIn(Collection<UUID> %2$ss, Pageable pageable);
+                """.formatted(capitalize(f.name()), f.name()), "")), imports(false, refFields.isEmpty()
+                ? new String[]{"org.springframework.data.jpa.repository.JpaRepository", "java.util.UUID"}
+                : new String[]{"org.springframework.data.jpa.repository.JpaRepository", "java.util.UUID",
+                "org.springframework.data.domain.Page", "org.springframework.data.domain.Pageable",
+                "java.util.Collection", "java.util.List"}));
     }
 
     String jpaAdapter() {
@@ -597,8 +733,11 @@ public class GenerateModule {
                 @Repository
                 class {{M}}JpaAdapter extends JpaCrudAdapter<{{M}}, {{M}}Entity, UUID> implements {{M}}PersistencePort {
 
-                    {{M}}JpaAdapter({{M}}SpringDataRepository jpa) {
-                        super(jpa);
+                    private final {{M}}SpringDataRepository repository;
+
+                    {{M}}JpaAdapter({{M}}SpringDataRepository repository) {
+                        super(repository);
+                        this.repository = repository;
                     }
 
                     @Override
@@ -610,16 +749,31 @@ public class GenerateModule {
                     protected {{M}} toModel({{M}}Entity entity) {
                         return entity.toModel();
                     }
-                }
-                """, imports(false, "{{BASE}}.common.adapter.persistence.JpaCrudAdapter", "{{BASE}}.{{pkg}}.model.{{M}}",
-                "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "org.springframework.stereotype.Repository", "java.util.UUID"));
+                {{adapterFinders}}}
+                """.replace("{{adapterFinders}}", join(refFields, f -> """
+
+                    @Override
+                    public List<{{M}}> findAllBy%1$sIn(Collection<UUID> %2$ss) {
+                        return repository.findAllBy%1$sIn(%2$ss).stream().map(this::toModel).toList();
+                    }
+
+                    @Override
+                    public Page<{{M}}> findBy%1$sIn(Collection<UUID> %2$ss, PageQuery query) {
+                        return page(query, p -> repository.findBy%1$sIn(%2$ss, p));
+                    }
+                """.formatted(capitalize(f.name()), f.name()), "")), imports(false, refFields.isEmpty()
+                ? new String[]{"{{BASE}}.common.adapter.persistence.JpaCrudAdapter", "{{BASE}}.{{pkg}}.model.{{M}}",
+                "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "org.springframework.stereotype.Repository", "java.util.UUID"}
+                : new String[]{"{{BASE}}.common.adapter.persistence.JpaCrudAdapter", "{{BASE}}.{{pkg}}.model.{{M}}",
+                "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "org.springframework.stereotype.Repository", "java.util.UUID",
+                "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery", "java.util.Collection", "java.util.List"}));
     }
 
     String migration() {
         List<String> columns = new ArrayList<>();
         columns.add("\"id\" ${uuid} PRIMARY KEY");
         for (Field f : fields) {
-            columns.add("\"" + f.column() + "\" " + f.t().sql() + " NOT NULL"
+            columns.add("\"" + f.column() + "\" " + f.t().sql() + (f.optional() ? "" : " NOT NULL")
                     + (f.ref() != null ? " REFERENCES \"" + f.refTable() + "\" (\"id\")" : ""));
         }
         columns.add("\"created_at\" ${instant}");
@@ -653,10 +807,11 @@ public class GenerateModule {
     }
 
     String request() {
-        List<String> extra = new ArrayList<>(fields.stream().map(f -> "jakarta.validation.constraints." + f.t().constraint()).distinct().toList());
+        List<String> extra = new ArrayList<>(fields.stream().filter(f -> !f.optional())
+                .map(f -> "jakarta.validation.constraints." + f.t().constraint()).distinct().toList());
         extra.add("{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort");
         String params = join(fields, f -> " * @param " + f.name() + " " + (f.ref() != null
-                ? "identifiant d'un " + f.ref() + " existant"
+                ? (f.optional() ? "facultatif : identifiant d'un " : "identifiant d'un ") + f.ref() + " existant"
                 : f.t().constraint().equals("NotBlank") ? "obligatoire, non vide" : "obligatoire")
                 + ". Ex. {@code " + docExample(f) + "}", "\n");
         return render("""
@@ -681,24 +836,135 @@ public class GenerateModule {
     String response() {
         String params = " * @param id identifiant, attribué par le serveur. Ex. {@code " + SAMPLE_ID + "}"
                 + join(fields, f -> "\n * @param " + f.name() + (f.ref() != null ? " identifiant du " + f.ref() + " référencé." : "")
-                + " Ex. {@code " + docExample(f) + "}", "");
+                + " Ex. {@code " + docExample(f) + "}", "")
+                + join(refFields, f -> "\n * @param " + f.relation() + " le " + f.ref() + " référencé, présent si inclus ({@code ?include="
+                + f.relation() + "})", "");
+        List<String> extra = new ArrayList<>(List.of("{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID", "java.util.function.Function",
+                "com.fasterxml.jackson.annotation.JsonInclude"));
+        for (String r : refModels) extra.add("{{BASE}}." + r.toLowerCase() + ".controller." + r + "Response");
         return render("""
                 package {{BASE}}.{{pkg}}.controller;
 
                 %s
                 // Généré. Découplé du modèle : le domaine peut évoluer sans casser les clients. Javadoc publique (/docs).
+                // Relations (ADR-0012) : absentes du JSON sauf si incluses (?include=) ou prévues par le DTO ; ajoutées
+                // par ./hexa relation:add entre les repères hexa (ne pas les retirer).
                 /**
                  * Un {{M}}.
                  *
                 {{responseParams}}
                  */
-                public record {{M}}Response(UUID id, {{recordParams}}) {
+                public record {{M}}Response(UUID id, {{recordParams}}{{relationFields}}
+                        // hexa:anchor relation-fields
+                ) {
 
-                    static {{M}}Response from({{M}} model) {
-                        return new {{M}}Response(model.id(), {{modelArgs}});
+                    @SuppressWarnings("unchecked")
+                    static {{M}}Response from({{M}} model, Function<String, Object> relations) {
+                        return new {{M}}Response(model.id(), {{modelArgs}}{{relationValues}}
+                                // hexa:anchor relation-values
+                        );
                     }
                 }
-                """.replace("{{responseParams}}", params), imports(true, "{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID"));
+                """.replace("{{responseParams}}", params)
+                .replace("{{relationFields}}", join(refFields, f -> "\n        , @JsonInclude(JsonInclude.Include.NON_NULL) "
+                        + f.ref() + "Response " + f.relation(), ""))
+                .replace("{{relationValues}}", join(refFields, f -> "\n                , (" + f.ref() + "Response) relations.apply(\""
+                        + f.relation() + "\")", "")), imports(true, extra.toArray(String[]::new)));
+    }
+
+    /** Point d'entrée des relations de {{M}} : rend ses réponses avec ce qui est inclus. */
+    String includes() {
+        return render("""
+                package {{BASE}}.{{pkg}}.controller;
+
+                %s
+                /**
+                 * Réponses des {{M}} avec leurs relations (ADR-0012), chargées en lot : une requête par relation, quelle que
+                 * soit la taille de la page. Chaque relation est un composant {@code Relation<{{M}}>} ({@code ./hexa relation:add}).
+                 */
+                @Component
+                public class {{M}}Includes {
+
+                    private final ObjectProvider<Relation<{{M}}>> relations;
+
+                    {{M}}Includes(ObjectProvider<Relation<{{M}}>> relations) {
+                        this.relations = relations;
+                    }
+
+                    /** Les réponses, avec les relations demandées ({@code ?include=}) et celles prévues par le DTO. */
+                    public List<{{M}}Response> render(List<{{M}}> models, Include include) {
+                        return Includes.render("{{M}}", models, include, relations.orderedStream().toList(), {{M}}::id, {{M}}Response::from);
+                    }
+
+                    public {{M}}Response render({{M}} model, Include include) {
+                        return render(List.of(model), include).get(0);
+                    }
+                }
+                """, imports(false, "{{BASE}}.common.controller.Include", "{{BASE}}.common.controller.Includes",
+                "{{BASE}}.common.controller.Relation", "{{BASE}}.{{pkg}}.model.{{M}}",
+                "org.springframework.beans.factory.ObjectProvider", "org.springframework.stereotype.Component", "java.util.List"));
+    }
+
+    /** belongsTo : le modèle référencé par {@code f}, inclus avec {@code ?include=<relation>}. */
+    String belongsTo(Field f) throws IOException {
+        String R = f.ref(), r = decapitalize(plural(R));
+        String authority = f.ref().equals(model) ? ("roles".equals(access) ? vars.get("role") : null) : readRole(root, basePackage, R);
+        List<String> extra = new ArrayList<>(List.of("{{BASE}}.common.controller.Include", "{{BASE}}.common.controller.Includes",
+                "{{BASE}}.common.controller.Relation", "{{BASE}}.{{pkg}}.model.{{M}}",
+                "{{BASE}}." + R.toLowerCase() + ".port.api." + R + "ServicePort",
+                "org.springframework.beans.factory.ObjectProvider", "org.springframework.stereotype.Component",
+                "java.util.List", "java.util.Map", "java.util.UUID"));
+        if (!R.equals(model)) {
+            extra.add("{{BASE}}." + R.toLowerCase() + ".controller." + R + "Includes");
+            extra.add("{{BASE}}." + R.toLowerCase() + ".controller." + R + "Response");
+        }
+        if (authority != null) extra.add("org.springframework.security.access.prepost.PreAuthorize");
+        return render("""
+                package {{BASE}}.{{pkg}}.controller;
+
+                %s
+                /** Relation belongsTo (générée) : le {{R}} de chaque {{M}}, {@code ?include={{rel}}}, en une requête. */
+                @Component
+                class {{M}}{{Rel}}Relation implements Relation<{{M}}> {
+
+                    private final {{R}}ServicePort {{rs}};
+                    private final ObjectProvider<{{R}}Includes> {{r}}Includes;
+
+                    {{M}}{{Rel}}Relation({{R}}ServicePort {{rs}}, ObjectProvider<{{R}}Includes> {{r}}Includes) {
+                        this.{{rs}} = {{rs}};
+                        this.{{r}}Includes = {{r}}Includes;
+                    }
+
+                    @Override
+                    public String name() {
+                        return "{{rel}}";
+                    }
+
+                    @Override
+                    {{auth}}public Map<UUID, {{R}}Response> load(List<{{M}}> models, Include nested) {
+                        Map<UUID, {{R}}Response> byId = Includes.byKey(
+                                {{r}}Includes.getObject().render({{rs}}.getAll(Includes.ids(models, {{M}}::{{field}})), nested), {{R}}Response::id);
+                        return Includes.perModel(models, {{M}}::id, m -> byId.get(m.{{field}}()));
+                    }
+                }
+                """.replace("{{R}}", R).replace("{{rs}}", r).replace("{{r}}", decapitalize(R)).replace("{{Rel}}", f.Relation())
+                .replace("{{rel}}", f.relation()).replace("{{field}}", f.name())
+                .replace("{{auth}}", authority == null ? "" : "@PreAuthorize(\"hasAuthority('" + authority + ":read')\")\n    "),
+                imports(false, extra.toArray(String[]::new)));
+    }
+
+    /** Doc du paramètre {@code include}, réécrite par relation:add. */
+    static String includeDoc(List<String> relations) {
+        return "relations à inclure, séparées par des virgules ({@code a.b} : sous-relation). Disponibles : "
+                + (relations.isEmpty() ? "aucune." : String.join(", ", relations) + ". Ex. {@code " + relations.get(0) + "}");
+    }
+
+    /** Le rôle de lecture d'un module protégé par rôles ({@code user} pour {@code user:read}), sinon {@code null}. */
+    static String readRole(Path root, String base, String model) throws IOException {
+        Path controller = src(root, base, model.toLowerCase(), "application", "main", "controller/" + model + "Controller");
+        if (!Files.exists(controller)) return null;
+        Matcher m = Pattern.compile("hasAuthority\\('([a-z0-9-]+):read'\\)").matcher(Files.readString(controller));
+        return m.find() ? m.group(1) : null;
     }
 
     String controller() {
@@ -706,7 +972,7 @@ public class GenerateModule {
         String refDoc = refs ? "\n     * @throws BusinessRuleException " + join(refModels, r -> "un " + r, " ou ") + " référencé n'existe pas" : "";
         String refSig = refs ? ", BusinessRuleException" : "";
         List<String> extra = new ArrayList<>(List.of("{{BASE}}.common.controller.PageResponse", "{{BASE}}.common.model.PageQuery",
-                "{{BASE}}.common.exception.NotFoundException",
+                "{{BASE}}.common.exception.NotFoundException", "{{BASE}}.common.exception.ConflictException",
                 "{{BASE}}.{{pkg}}.model.{{M}}", "{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort",
                 "jakarta.validation.Valid", "org.springframework.http.HttpStatus", "org.springframework.http.ResponseEntity",
                 "org.springframework.web.bind.annotation.DeleteMapping", "org.springframework.web.bind.annotation.GetMapping",
@@ -714,7 +980,7 @@ public class GenerateModule {
                 "org.springframework.web.bind.annotation.PutMapping", "org.springframework.web.bind.annotation.RequestBody",
                 "org.springframework.web.bind.annotation.RequestMapping", "org.springframework.web.bind.annotation.RequestParam",
                 "org.springframework.web.bind.annotation.ResponseStatus", "org.springframework.web.bind.annotation.RestController",
-                "java.net.URI", "java.util.UUID"));
+                "{{BASE}}.common.controller.Include", "{{BASE}}.common.model.Page", "java.net.URI", "java.util.UUID"));
         if (refs) extra.add("{{BASE}}.common.exception.BusinessRuleException");
         if ("roles".equals(access)) extra.add("org.springframework.security.access.prepost.PreAuthorize");
         return render("""
@@ -726,17 +992,19 @@ public class GenerateModule {
                 /**
                  * Les {{Ms}}.
                  *
-                 * Liste paginée, création, lecture, remplacement complet et suppression. Un {{M}} encore référencé par
-                 * d'autres données ne peut pas être supprimé.
+                 * Liste paginée, création, lecture, remplacement complet et suppression. Les relations s'incluent dans
+                 * les réponses avec {@code ?include=} (ex. {@code ?include=a,b.c}, 3 niveaux au plus).
                  */
                 @RestController
                 @RequestMapping("/{{path}}")
                 public class {{M}}Controller {
 
                     private final {{M}}ServicePort {{ms}};
+                    private final {{M}}Includes includes;
 
-                    public {{M}}Controller({{M}}ServicePort {{ms}}) {
+                    public {{M}}Controller({{M}}ServicePort {{ms}}, {{M}}Includes includes) {
                         this.{{ms}} = {{ms}};
+                        this.includes = includes;
                     }
 
                     /**
@@ -751,7 +1019,7 @@ public class GenerateModule {
                     @ResponseStatus(HttpStatus.CREATED)
                     {{preCreate}}public ResponseEntity<{{M}}Response> create{{M}}(@Valid @RequestBody {{M}}Request request){{refSigCreate}} {
                         {{M}} created = {{ms}}.create(request.toCommand());
-                        return ResponseEntity.created(URI.create("/{{path}}/" + created.id())).body({{M}}Response.from(created));
+                        return ResponseEntity.created(URI.create("/{{path}}/" + created.id())).body(includes.render(created, Include.NONE));
                     }
 
                     /**
@@ -759,26 +1027,31 @@ public class GenerateModule {
                      *
                      * Du plus ancien au plus récent.
                      *
-                     * @param page numéro de page, à partir de 0. Ex. {@code 0}
-                     * @param size taille de page, de 1 à 100. Ex. {@code 20}
+                     * @param page    numéro de page, à partir de 0. Ex. {@code 0}
+                     * @param size    taille de page, de 1 à 100. Ex. {@code 20}
+                     * @param include {{includeDoc}}
                      * @return la page demandée
                      */
                     @GetMapping
                     {{preRead}}public PageResponse<{{M}}Response> list{{Ms}}(@RequestParam(defaultValue = "0") int page,
-                                                                @RequestParam(defaultValue = "20") int size) {
-                        return PageResponse.from({{ms}}.list(PageQuery.of(page, size)), {{M}}Response::from);
+                                                                @RequestParam(defaultValue = "20") int size,
+                                                                @RequestParam(required = false) String include) {
+                        Page<{{M}}> result = {{ms}}.list(PageQuery.of(page, size));
+                        return PageResponse.of(result, includes.render(result.items(), Include.parse(include)));
                     }
 
                     /**
                      * Lire un {{M}}.
                      *
-                     * @param id identifiant du {{M}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                     * @param id      identifiant du {{M}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                     * @param include {{includeDoc}}
                      * @return le {{M}}
                      * @throws NotFoundException aucun {{M}} avec cet identifiant
                      */
                     @GetMapping("/{id}")
-                    {{preRead}}public {{M}}Response get{{M}}(@PathVariable UUID id) throws NotFoundException {
-                        return {{M}}Response.from({{ms}}.get(id));
+                    {{preRead}}public {{M}}Response get{{M}}(@PathVariable UUID id, @RequestParam(required = false) String include)
+                            throws NotFoundException {
+                        return includes.render({{ms}}.get(id), Include.parse(include));
                     }
 
                     /**
@@ -794,22 +1067,24 @@ public class GenerateModule {
                     @PutMapping("/{id}")
                     {{preUpdate}}public {{M}}Response update{{M}}(@PathVariable UUID id, @Valid @RequestBody {{M}}Request request)
                             throws NotFoundException{{refSig}} {
-                        return {{M}}Response.from({{ms}}.update(id, request.toCommand()));
+                        return includes.render({{ms}}.update(id, request.toCommand()), Include.NONE);
                     }
 
                     /**
                      * Supprimer un {{M}}.
                      *
                      * Le {{M}} n'est plus visible dans l'API, mais il est conservé (suppression logique) : les données
-                     * qui le référencent gardent leur référence. Il ne peut plus être référencé à nouveau.
+                     * qui le référencent gardent leur référence, sauf règle de ses relations (suppression en cascade,
+                     * ou refus tant qu'il en reste). Il ne peut plus être référencé à nouveau.
                      *
                      * @param id identifiant du {{M}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
                      * @return le {{M}} est supprimé
                      * @throws NotFoundException aucun {{M}} avec cet identifiant
+                     * @throws ConflictException une relation interdit la suppression tant qu'il en dépend des données
                      */
                     @DeleteMapping("/{id}")
                     @ResponseStatus(HttpStatus.NO_CONTENT)
-                    {{preDelete}}public void delete{{M}}(@PathVariable UUID id) throws NotFoundException {
+                    {{preDelete}}public void delete{{M}}(@PathVariable UUID id) throws NotFoundException, ConflictException {
                         {{ms}}.delete(id);
                     }
                 }
@@ -821,6 +1096,7 @@ public class GenerateModule {
     String configuration() {
         List<String> extra = new ArrayList<>(List.of("{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort",
                 "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "{{BASE}}.{{pkg}}.service.{{M}}Service",
+                "{{BASE}}.common.port.spi.DeletionRulesPort",
                 "org.springframework.context.annotation.Bean", "org.springframework.context.annotation.Configuration"));
         for (String r : refModels) extra.add("{{BASE}}." + r.toLowerCase() + ".port.spi." + r + "PersistencePort");
         return render("""
@@ -832,15 +1108,35 @@ public class GenerateModule {
                 public class {{M}}Configuration {
 
                     @Bean
-                    {{M}}ServicePort {{m}}Service({{M}}PersistencePort {{ms}}{{refCtorParams}}) {
-                        return new {{M}}Service({{ms}}{{refArgs}});
+                    {{M}}ServicePort {{m}}Service({{M}}PersistencePort {{ms}}, DeletionRulesPort deletions{{refCtorParams}}) {
+                        return new {{M}}Service({{ms}}, deletions{{refArgs}});
                     }
                 }
                 """, imports(false, extra.toArray(String[]::new)));
     }
 
     String functionalTest() {
-        String refTests = refFields.isEmpty() ? "" : """
+        String includeTest = refFields.isEmpty() ? "" : """
+
+                    @Test
+                    void the_{{relSnake}}_is_included_on_demand() throws Exception {
+                        String {{rel}}Id = {{RefTest}}.createOne(this);
+                        String id = createOne(this, "{{field}}", {{rel}}Id);
+
+                        assertThat(get(PATH + "/" + id).body().has("{{rel}}")).isFalse();
+                        Reply included = get(PATH + "/" + id + "?include={{rel}}");
+                        assertThat(included.status()).as(included.raw().body()).isEqualTo(200);
+                        assertThat(included.body().at("/{{rel}}/id").asString()).isEqualTo({{rel}}Id);
+                        Reply listed = get(PATH + "?size=100&include={{rel}}");
+                        assertThat(listed.status()).as(listed.raw().body()).isEqualTo(200);
+                        assertThat(get(PATH + "/" + id + "?include=unknown").status()).isEqualTo(400);
+                    }
+                """.replace("{{relSnake}}", refFields.isEmpty() ? "" : separated(refFields.get(0).relation(), "_"))
+                .replace("{{rel}}", refFields.isEmpty() ? "" : refFields.get(0).relation())
+                .replace("{{field}}", refFields.isEmpty() ? "" : refFields.get(0).name())
+                .replace("{{RefTest}}", refFields.isEmpty() || refFields.get(0).ref().equals(model) ? "{{M}}CrudTest"
+                        : refFields.get(0).ref() + "CrudTest");
+        String refTests = requiredRefs().isEmpty() ? "" : """
 
                     @Test
                     void an_unknown_reference_is_422() throws Exception {
@@ -861,13 +1157,13 @@ public class GenerateModule {
                         assertThat(kept.body().get("{{firstRefField}}").asString()).isEqualTo(referencedId);
                         assertThat(send("POST", PATH, BODY.formatted({{refsWithFirst}})).status()).isEqualTo(422);
                     }
-                """.replace("{{randomRefs}}", join(refFields, f -> "UUID.randomUUID()", ", "))
-                .replace("{{FirstRef}}", refFields.isEmpty() ? "" : refFields.get(0).ref())
-                .replace("{{firstRefLower}}", refFields.isEmpty() ? "" : separated(refFields.get(0).ref(), "_"))
-                .replace("{{firstRefField}}", refFields.isEmpty() ? "" : refFields.get(0).name())
+                """.replace("{{randomRefs}}", join(requiredRefs(), f -> "UUID.randomUUID()", ", "))
+                .replace("{{FirstRef}}", requiredRefs().isEmpty() ? "" : requiredRefs().get(0).ref())
+                .replace("{{firstRefLower}}", requiredRefs().isEmpty() ? "" : separated(requiredRefs().get(0).ref(), "_"))
+                .replace("{{firstRefField}}", requiredRefs().isEmpty() ? "" : requiredRefs().get(0).name())
                 .replace("{{refsWithFirst}}", refsWithFirst());
         List<String> extra = new ArrayList<>(List.of("{{BASE}}.FunctionalTest", "org.junit.jupiter.api.Test",
-                "tools.jackson.databind.JsonNode", "java.util.List", "java.util.UUID",
+                "tools.jackson.databind.JsonNode", "tools.jackson.databind.node.ObjectNode", "java.util.List", "java.util.UUID",
                 "org.springframework.beans.factory.annotation.Autowired", "org.springframework.jdbc.core.JdbcTemplate"));
         for (String r : refModels) extra.add("{{BASE}}." + r.toLowerCase() + "." + r + "CrudTest");
         if ("roles".equals(access)) extra.add("{{BASE}}.auth.TestAuthentication");
@@ -899,6 +1195,15 @@ public class GenerateModule {
                     /** Crée un {{M}} (et ce qu'il référence) via l'API ; retourne son id. */
                     public static String createOne(FunctionalTest api) throws Exception {
                         Reply reply = api.send("POST", PATH, body(api));
+                        assertThat(reply.status()).as(reply.raw().body()).isEqualTo(201);
+                        return reply.body().get("id").asString();
+                    }
+
+                    /** Crée un {{M}} dont {@code field} vaut {@code value} (ex. le parent d'une relation) ; retourne son id. */
+                    public static String createOne(FunctionalTest api, String field, String value) throws Exception {
+                        ObjectNode body = (ObjectNode) api.json(body(api));
+                        body.put(field, value);
+                        Reply reply = api.send("POST", PATH, body.toString());
                         assertThat(reply.status()).as(reply.raw().body()).isEqualTo(201);
                         return reply.body().get("id").asString();
                     }
@@ -951,7 +1256,7 @@ public class GenerateModule {
                         assertThat(get(PATH + "/00000000-0000-0000-0000-000000000000").status()).isEqualTo(404);
                         assertThat(send("DELETE", PATH + "/00000000-0000-0000-0000-000000000000", null).status()).isEqualTo(404);
                     }
-                """ + refTests + accessTests() + """
+                """ + refTests + includeTest + accessTests() + """
                 }
                 """, imports(false, extra.toArray(String[]::new)));
     }
@@ -1154,9 +1459,9 @@ public class GenerateModule {
 
     /** Arguments de BODY.formatted(...) où la 1re référence est {@code referencedId}. */
     String refsWithFirst() {
-        if (refFields.isEmpty()) return "";
-        Field first = refFields.get(0);
-        return join(refFields, f -> f == first ? "referencedId" : f.ref() + "CrudTest.createOne(this)", ", ");
+        if (requiredRefs().isEmpty()) return "";
+        Field first = requiredRefs().get(0);
+        return join(requiredRefs(), f -> f == first ? "referencedId" : f.ref() + "CrudTest.createOne(this)", ", ");
     }
 
     Path src(String module, String scope, String relative) {
@@ -1188,6 +1493,15 @@ public class GenerateModule {
 
     static String persistence(String model) {
         return decapitalize(model) + "Persistence";
+    }
+
+    /** La persistance qui vérifie une référence : celle du modèle lui-même pour une auto-référence. */
+    String persistenceOf(Field f) {
+        return f.ref().equals(model) ? vars.get("ms") : persistence(f.ref());
+    }
+
+    List<Field> requiredRefs() {
+        return refFields.stream().filter(f -> !f.optional()).toList();
     }
 
     /** Lit le nom de table dans {@code @Table(name = "…")} d'une entité. */
@@ -1225,8 +1539,1439 @@ public class GenerateModule {
         return camel.replaceAll("([a-z0-9])([A-Z])", "$1" + separator + "$2").toLowerCase();
     }
 
+    static String capitalize(String s) {
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
     static String decapitalize(String s) {
         return Character.toLowerCase(s.charAt(0)) + s.substring(1);
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Relations entre modèles : ./hexa relation:add | relation:remove (ADR-0012, docs/GENERATEUR.md)
+
+    static final String RELATION_USAGE = """
+            Usage : ./hexa relation:add <A> hasMany|hasOne <B> [--fk=<champ de B>] [--as=<nom>] [--on-delete=keep|cascade|restrict] [--preload]
+                    ./hexa relation:add <A> belongsToMany <B> [--as=<nom>] [--preload]
+                    ./hexa relation:add <A> hasManyThrough <B> --through=<C> [--fk=<champ de B vers C>] [--through-fk=<champ de C vers A>] [--as=<nom>] [--preload]
+                    ./hexa relation:remove <A> <nom> [--yes]
+              ex.   ./hexa relation:add User hasMany Post --on-delete=cascade
+                    ./hexa relation:add Post belongsToMany Tag
+                    ./hexa relation:add Country hasManyThrough Post --through=User
+            belongsTo : un champ du module (author:User, parent:Category:optional), à sa création.""";
+
+    /** Ce que le générateur relit d'un module déjà généré. {@code refs} : champ → modèle référencé (belongsTo). */
+    record ModelInfo(String M, String pkg, String Ms, String path, String table, String readRole, String updateRole,
+                     Map<String, String> refs) {}
+
+    static ModelInfo info(Path root, String base, String M) throws IOException {
+        String pkg = M.toLowerCase();
+        Path controller = src(root, base, pkg, "application", "main", "controller/" + M + "Controller");
+        Path port = src(root, base, pkg, "domain", "main", "port/api/" + M + "ServicePort");
+        Path entity = src(root, base, pkg, "infrastructure", "main", "adapter/" + M + "Entity");
+        if (!Files.exists(controller) || !Files.exists(port) || !Files.exists(entity)) {
+            fail("Modèle « " + M + " » introuvable : générez-le d'abord (./hexa module:create " + M + " …).");
+        }
+        if (!Files.exists(src(root, base, pkg, "application", "main", "controller/" + M + "Includes"))) {
+            fail(M + " a été généré avant les relations (" + M + "Includes absent) : voir docs/GENERATEUR.md › Relations.");
+        }
+        String c = Files.readString(controller);
+        Matcher path = Pattern.compile("@RequestMapping\\(\"(/[^\"]+)\"\\)").matcher(c);
+        Matcher list = Pattern.compile("PageResponse<" + M + "Response> list(\\w+)\\(").matcher(c);
+        if (!path.find() || !list.find()) fail(controller + " : @RequestMapping ou list…() introuvable (modifié à la main ?).");
+        Matcher update = Pattern.compile("hasAuthority\\('([a-z0-9-]+):update'\\)").matcher(c);
+        Map<String, String> refs = new LinkedHashMap<>();
+        Matcher r = Pattern.compile("// relation: (\\w+) → (\\w+)").matcher(Files.readString(port));
+        while (r.find()) refs.put(r.group(1), r.group(2));
+        return new ModelInfo(M, pkg, list.group(1), path.group(1), tableOf(entity), readRole(root, base, M),
+                update.find() ? update.group(1) : null, refs);
+    }
+
+    static void relation(Path root, String base, List<String> args) throws IOException {
+        List<String> positional = new ArrayList<>();
+        Map<String, String> options = new HashMap<>();
+        boolean preload = false, yes = false;
+        for (String arg : args) {
+            if (arg.equals("--preload")) preload = true;
+            else if (arg.equals("--yes")) yes = true;
+            else if (arg.startsWith("--") && arg.contains("=")) options.put(arg.substring(2, arg.indexOf('=')), arg.substring(arg.indexOf('=') + 1));
+            else if (arg.startsWith("--")) fail("Option inconnue « " + arg + " ».\n" + RELATION_USAGE);
+            else positional.add(arg);
+        }
+        for (String key : options.keySet()) {
+            if (!Set.of("fk", "as", "on-delete", "through", "through-fk").contains(key)) fail("Option inconnue « --" + key + " ».\n" + RELATION_USAGE);
+        }
+        if (positional.size() == 3 && positional.get(0).equals("remove")) {
+            removeRelation(root, base, positional.get(1), positional.get(2), yes);
+        } else if (positional.size() == 4 && positional.get(0).equals("add")) {
+            new RelationGenerator(root, base, positional.get(1), positional.get(2), positional.get(3), options, preload).run();
+        } else {
+            fail(RELATION_USAGE);
+        }
+    }
+
+    /** {@code relation:add} : fichiers nouveaux, plus les champs de la relation dans la réponse de A (entre repères). */
+    static final class RelationGenerator {
+
+        static final Set<String> KINDS = Set.of("hasMany", "hasOne", "belongsToMany", "hasManyThrough");
+
+        final Path root;
+        final String base, kind, name, onDelete;
+        final ModelInfo a, b, c;
+        final boolean preload;
+        final Map<String, String> vars = new HashMap<>();
+
+        RelationGenerator(Path root, String base, String A, String kind, String B, Map<String, String> options, boolean preload)
+                throws IOException {
+            this.root = root;
+            this.base = base;
+            this.kind = kind;
+            this.preload = preload;
+            if (!KINDS.contains(kind)) fail("Relation « " + kind + " » inconnue : hasMany, hasOne, belongsToMany, hasManyThrough.\n" + RELATION_USAGE);
+            this.a = info(root, base, A);
+            this.b = info(root, base, B);
+            this.c = kind.equals("hasManyThrough") ? info(root, base, require(options, "through")) : null;
+            this.name = options.getOrDefault("as", kind.equals("hasOne") ? decapitalize(B) : decapitalize(b.Ms()));
+            if (!name.matches("[a-z][A-Za-z0-9]*")) fail("Nom de relation invalide « " + name + " » : camelCase attendu (--as=…).");
+            this.onDelete = options.getOrDefault("on-delete", "keep");
+            if (!List.of("keep", "cascade", "restrict").contains(onDelete)) fail("--on-delete=" + onDelete + " : keep, cascade ou restrict.");
+            if (options.containsKey("on-delete") && !Set.of("hasMany", "hasOne").contains(kind)) {
+                fail("--on-delete ne vaut que pour hasMany et hasOne (belongsToMany : les liens sont toujours retirés).");
+            }
+
+            Path response = file("application", "main", a, "controller/" + A + "Response");
+            String text = Files.readString(response);
+            if (text.contains("relations.apply(\"" + name + "\")") || Pattern.compile("\\s" + name + "\\s*[,)\\n]").matcher(text.substring(0,
+                    text.indexOf(") {"))).find()) {
+                fail(A + "Response a déjà un champ « " + name + " » : choisir un autre nom (--as=…).");
+            }
+
+            vars.put("BASE", base);
+            put("A", a);
+            put("B", b);
+            vars.put("name", name);
+            vars.put("Name", capitalize(name));
+            vars.put("nameSnake", separated(name, "_"));
+            vars.put("namePath", separated(name, "-"));
+            vars.put("as", A.equals(B) ? "owners" : decapitalize(a.Ms()));
+            vars.put("preloaded", preload ? """
+
+                        @Override
+                        public boolean preloaded() {
+                            return true;
+                        }
+                    """ : "");
+            vars.put("readAuth", auth(b.readRole(), "read"));
+            vars.put("lazyAuth", lazyAuth());
+            vars.put("updateAuth", auth(a.updateRole(), "update"));
+
+            switch (kind) {
+                case "hasMany", "hasOne" -> {
+                    String fk = foreignKey(b, A, options.get("fk"), "--fk");
+                    vars.put("fk", fk);
+                    vars.put("FkRel", capitalize(fk.substring(0, fk.length() - 2)));
+                }
+                case "belongsToMany" -> {
+                    if (A.equals(B)) fail("belongsToMany d'un modèle vers lui-même : non pris en charge (table de liaison à écrire à la main).");
+                    vars.put("pivot", separated(A, "_") + "_" + separated(name, "_"));
+                    vars.put("aCol", separated(A, "_") + "_id");
+                    vars.put("bCol", separated(B, "_") + "_id");
+                }
+                default -> {
+                    if (Set.of(A, B, c.M()).size() < 3) fail("hasManyThrough : A, B et C doivent être trois modèles différents.");
+                    put("C", c);
+                    String throughFk = foreignKey(c, A, options.get("through-fk"), "--through-fk");
+                    String fk = foreignKey(b, c.M(), options.get("fk"), "--fk");
+                    vars.put("fk", fk);
+                    vars.put("FkRel", capitalize(fk.substring(0, fk.length() - 2)));
+                    vars.put("throughFk", throughFk);
+                    vars.put("ThroughFkRel", capitalize(throughFk.substring(0, throughFk.length() - 2)));
+                }
+            }
+        }
+
+        static String require(Map<String, String> options, String key) {
+            if (!options.containsKey(key)) fail("--" + key + "=<Modèle> est obligatoire ici.\n" + RELATION_USAGE);
+            return options.get(key);
+        }
+
+        void put(String prefix, ModelInfo m) {
+            vars.put(prefix, m.M());
+            vars.put(prefix.toLowerCase(), decapitalize(m.M()));
+            vars.put(prefix + "pkg", m.pkg());
+            vars.put(prefix + "s", m.Ms());
+            vars.put(prefix.toLowerCase() + "s", decapitalize(m.Ms()));
+            vars.put(prefix + "path", m.path());
+        }
+
+        /** Le champ de {@code child} qui référence {@code parent} (belongsTo), choisi par {@code option} s'il y en a plusieurs. */
+        static String foreignKey(ModelInfo child, String parent, String option, String flag) {
+            List<String> candidates = child.refs().entrySet().stream().filter(e -> e.getValue().equals(parent)).map(Map.Entry::getKey).toList();
+            if (option != null) {
+                String field = option.endsWith("Id") ? option : option + "Id";
+                if (!candidates.contains(field)) fail(flag + "=" + option + " : " + child.M() + " n'a pas de référence « " + field + " » vers " + parent
+                        + (candidates.isEmpty() ? "." : " (candidats : " + String.join(", ", candidates) + ")."));
+                return field;
+            }
+            if (candidates.isEmpty()) {
+                fail(child.M() + " ne référence pas " + parent + " : la relation inverse s'appuie sur un champ de " + child.M()
+                        + " (ex. ./hexa module:create " + child.M() + " … " + decapitalize(parent) + ":" + parent + ").");
+            }
+            if (candidates.size() > 1) fail(child.M() + " référence " + parent + " par plusieurs champs : préciser " + flag + "=" + String.join("|", candidates));
+            return candidates.get(0);
+        }
+
+        static String auth(String role, String action) {
+            return role == null ? "" : "@PreAuthorize(\"hasAuthority('" + role + ":" + action + "')\")\n    ";
+        }
+
+        /** Sous-ressource : lire A et lire B. */
+        String lazyAuth() {
+            List<String> roles = new ArrayList<>();
+            if (a.readRole() != null) roles.add("hasAuthority('" + a.readRole() + ":read')");
+            if (b.readRole() != null && !b.readRole().equals(a.readRole())) roles.add("hasAuthority('" + b.readRole() + ":read')");
+            return roles.isEmpty() ? "" : "@PreAuthorize(\"" + String.join(" and ", roles) + "\")\n    ";
+        }
+
+        Path file(String module, String scope, ModelInfo m, String relative) {
+            return src(root, base, m.pkg(), module, scope, relative);
+        }
+
+        String fill(String template, String... imports) {
+            Set<String> all = new TreeSet<>();
+            String pkg = null;
+            Matcher p = Pattern.compile("(?m)^package ([\\w.{}]+);").matcher(template);
+            if (p.find()) pkg = substitute(p.group(1));
+            for (String i : imports) {
+                String name = substitute(i);
+                if (pkg != null && name.substring(0, name.lastIndexOf('.')).equals(pkg)) continue;
+                all.add(name);
+            }
+            if (substitute(template).contains("@PreAuthorize(")) all.add("org.springframework.security.access.prepost.PreAuthorize");
+            String block = all.stream().map(n -> "import " + n + ";\n").collect(Collectors.joining()) + "\n";
+            return substitute(template.replaceFirst("%s\n", Matcher.quoteReplacement(block)));
+        }
+
+        String substitute(String text) {
+            for (Map.Entry<String, String> v : vars.entrySet()) text = text.replace("{{" + v.getKey() + "}}", v.getValue());
+            return text;
+        }
+
+        void run() throws IOException {
+            Map<Path, String> files = new LinkedHashMap<>();
+            String prefix = a.M() + capitalize(name);
+            boolean many = !kind.equals("hasOne");
+            String bResponse = b.M() + "Response";
+            String type = many ? "List<" + bResponse + ">" : bResponse;
+
+            switch (kind) {
+                case "hasMany", "hasOne" -> {
+                    files.put(file("application", "main", a, "controller/" + prefix + "Relation"), hasManyRelation(many));
+                    files.put(file("application", "main", a, "controller/" + prefix + "Controller"), many ? hasManyController() : hasOneController());
+                    if (!onDelete.equals("keep")) files.put(file("launcher", "main", a, prefix + "Configuration"), onDeleteConfiguration());
+                    files.put(file("launcher", "test", a, prefix + "RelationTest"), hasManyTest(many));
+                }
+                case "belongsToMany" -> {
+                    files.put(file("domain", "main", a, "port/spi/" + prefix + "PersistencePort"), pivotPersistencePort());
+                    files.put(file("domain", "main", a, "port/api/" + prefix + "ServicePort"), pivotServicePort());
+                    files.put(file("domain", "main", a, "service/" + prefix + "Service"), pivotService());
+                    files.put(file("domain", "test", a, "service/" + prefix + "ServiceTest"), pivotServiceTest());
+                    files.put(file("infrastructure", "main", a, "adapter/" + prefix + "Entity"), pivotEntity());
+                    files.put(file("infrastructure", "main", a, "adapter/" + prefix + "SpringDataRepository"), pivotRepository());
+                    files.put(file("infrastructure", "main", a, "adapter/" + prefix + "JpaAdapter"), pivotAdapter());
+                    files.put(file("application", "main", a, "controller/" + prefix + "Relation"), pivotRelation());
+                    files.put(file("application", "main", a, "controller/" + prefix + "Controller"), pivotController());
+                    files.put(file("launcher", "main", a, prefix + "Configuration"), pivotConfiguration());
+                    files.put(file("launcher", "test", a, prefix + "RelationTest"), pivotTest());
+                    Path migrations = root.resolve("launcher/src/main/resources/db/migration");
+                    try (Stream<Path> existing = Files.exists(migrations) ? Files.list(migrations) : Stream.empty()) {
+                        if (existing.anyMatch(p -> p.getFileName().toString().endsWith("__create_" + vars.get("pivot") + ".sql"))) {
+                            fail("Une migration crée déjà la table « " + vars.get("pivot") + " » — rien n'a été écrit.");
+                        }
+                    }
+                    files.put(migrations.resolve("V" + nextMigrationVersion(migrations) + "__create_" + vars.get("pivot") + ".sql"), pivotMigration());
+                }
+                default -> {
+                    files.put(file("application", "main", a, "controller/" + prefix + "Relation"), throughRelation());
+                    files.put(file("application", "main", a, "controller/" + prefix + "Controller"), throughController());
+                    files.put(file("launcher", "test", a, prefix + "RelationTest"), throughTest());
+                }
+            }
+
+            List<Path> existing = files.keySet().stream().filter(Files::exists).toList();
+            if (!existing.isEmpty()) {
+                fail("Fichiers déjà présents, rien n'a été écrit :\n  "
+                        + existing.stream().map(p -> root.relativize(p).toString()).collect(Collectors.joining("\n  ")));
+            }
+            for (Map.Entry<Path, String> f : files.entrySet()) {
+                Files.createDirectories(f.getKey().getParent());
+                Files.writeString(f.getKey(), f.getValue());
+                System.out.println("  + " + root.relativize(f.getKey()));
+            }
+
+            if (!onDelete.equals("keep")) disableKeepTest();
+
+            Path response = file("application", "main", a, "controller/" + a.M() + "Response");
+            List<String> imports = new ArrayList<>();
+            if (!b.pkg().equals(a.pkg())) imports.add(base + "." + b.pkg() + ".controller." + bResponse);
+            if (many) imports.add("java.util.List");
+            String doc = (many ? "les " + b.Ms() : "le " + b.M()) + " (relation " + kind + "), présent" + (many ? "s" : "")
+                    + (preload ? " dans toute réponse" : " si inclus ({@code ?include=" + name + "})");
+            addToResponse(response, name, type, doc, imports);
+            System.out.println("  ~ " + root.relativize(response));
+            updateIncludeDoc(root, base, a, name, true);
+
+            String sub = a.path() + "/{id}/" + vars.get("namePath");
+            System.out.println("\nRelation " + a.M() + "." + name + " (" + kind + " " + b.M() + ") générée :");
+            System.out.println("  GET    " + a.path() + "/{id}?include=" + name + "      preload (en lot)" + (preload ? " — toujours inclus" : ""));
+            System.out.println("  GET    " + sub + (many ? "?page=0&size=20     lazy, paginé" : "     lazy → 200 | 404"));
+            if (kind.equals("belongsToMany")) {
+                System.out.println("  PUT    " + sub + "/{" + vars.get("b") + "Id}   relier → 204 | 404 | 422");
+                System.out.println("  DELETE " + sub + "/{" + vars.get("b") + "Id}   délier → 204 | 404");
+                System.out.println("À la suppression d'un " + a.M() + " ou d'un " + b.M() + " : ses liens sont retirés.");
+            }
+            if (kind.startsWith("hasMany") && !kind.equals("hasManyThrough") || kind.equals("hasOne")) {
+                System.out.println("À la suppression d'un " + a.M() + " : " + switch (onDelete) {
+                    case "cascade" -> "ses " + b.Ms() + " sont supprimés aussi (--on-delete=cascade).";
+                    case "restrict" -> "refusée (409) tant qu'il a des " + b.Ms() + " (--on-delete=restrict).";
+                    default -> "ses " + b.Ms() + " gardent leur référence (--on-delete=keep).";
+                });
+            }
+            System.out.println("Retirer : ./hexa relation:remove " + a.M() + " " + name + "\nEnsuite : ./hexa test");
+        }
+
+        /**
+         * cascade / restrict : le test généré de B « un A supprimé reste référencé » ne vaut plus. Désactivé entre repères
+         * (relation:remove le rétablit), remplacé par le test de la relation.
+         */
+        void disableKeepTest() throws IOException {
+            Path test = file("launcher", "test", b, b.M() + "CrudTest");
+            if (!Files.exists(test)) return;
+            String text = Files.readString(test);
+            Matcher m = Pattern.compile("(?m)^    @Test\\R(?=    void a_deleted_" + separated(a.M(), "_")
+                    + "_stays_referenced_but_cannot_be_referenced_again\\(\\))").matcher(text);
+            if (!m.find()) return;
+            String marker = "relation-" + a.M() + "." + name;
+            String block = "    // hexa:begin " + marker + "\n    @org.junit.jupiter.api.Disabled(\"" + a.M() + "." + name + " --on-delete="
+                    + onDelete + " : voir " + a.M() + capitalize(name) + "RelationTest\")\n    // hexa:end " + marker + "\n";
+            Files.writeString(test, text.substring(0, m.end()) + block + text.substring(m.end()));
+            System.out.println("  ~ " + root.relativize(test) + "  (test « " + a.M() + " supprimé reste référencé » désactivé)");
+        }
+
+        // --- hasMany / hasOne -------------------------------------------------------------------
+
+        String hasManyRelation(boolean many) {
+            String value = many ? "List<{{B}}Response>" : "{{B}}Response";
+            String pick = many ? "m -> byOwner.getOrDefault(m.id(), List.of())"
+                    : "m -> byOwner.containsKey(m.id()) ? byOwner.get(m.id()).get(0) : null";
+            return fill("""
+                    package {{BASE}}.{{Apkg}}.controller;
+
+                    %s
+                    /** Relation {{kind}} (générée) : {{what}} de chaque {{A}} ({{B}}.{{fk}}), {@code ?include={{name}}}, en une requête. */
+                    @Component
+                    class {{A}}{{Name}}Relation implements Relation<{{A}}> {
+
+                        private final {{B}}ServicePort {{bs}};
+                        private final ObjectProvider<{{B}}Includes> {{b}}Includes;
+
+                        {{A}}{{Name}}Relation({{B}}ServicePort {{bs}}, ObjectProvider<{{B}}Includes> {{b}}Includes) {
+                            this.{{bs}} = {{bs}};
+                            this.{{b}}Includes = {{b}}Includes;
+                        }
+
+                        @Override
+                        public String name() {
+                            return "{{name}}";
+                        }
+                    {{preloaded}}
+                        @Override
+                        {{readAuth}}public Map<UUID, VALUE> load(List<{{A}}> models, Include nested) {
+                            List<{{B}}Response> all = {{b}}Includes.getObject().render({{bs}}.listBy{{FkRel}}(Includes.ids(models, {{A}}::id)), nested);
+                            Map<UUID, List<{{B}}Response>> byOwner = Includes.groupBy(all, {{B}}Response::{{fk}});
+                            return Includes.perModel(models, {{A}}::id, PICK);
+                        }
+                    }
+                    """.replace("VALUE", value).replace("PICK", pick).replace("{{kind}}", kind)
+                            .replace("{{what}}", many ? "les {{Bs}}" : "le {{B}}"),
+                    "{{BASE}}.common.controller.Include", "{{BASE}}.common.controller.Includes", "{{BASE}}.common.controller.Relation",
+                    "{{BASE}}.{{Apkg}}.model.{{A}}", "{{BASE}}.{{Bpkg}}.port.api.{{B}}ServicePort",
+                    "{{BASE}}.{{Bpkg}}.controller.{{B}}Includes", "{{BASE}}.{{Bpkg}}.controller.{{B}}Response",
+                    "org.springframework.beans.factory.ObjectProvider", "org.springframework.stereotype.Component",
+                    "java.util.List", "java.util.Map", "java.util.UUID");
+        }
+
+        static final String LAZY_HEADER = """
+                package {{BASE}}.{{Apkg}}.controller;
+
+                %s
+                // Généré (./hexa relation:add). La Javadoc de ce fichier est la documentation publique de l'API (/docs).
+                """;
+
+        String hasManyController() {
+            return fill(LAZY_HEADER + """
+                    /**
+                     * Les {{Bs}} d'un {{A}}.
+                     *
+                     * Sous-ressource de la relation {@code {{name}}} : les {{Bs}} rattachés à un {{A}}, page par page.
+                     */
+                    @RestController
+                    @RequestMapping("{{Apath}}/{id}/{{namePath}}")
+                    public class {{A}}{{Name}}Controller {
+
+                        private final {{A}}ServicePort {{as}};
+                        private final {{B}}ServicePort {{bs}};
+                        private final {{B}}Includes {{b}}Includes;
+
+                        public {{A}}{{Name}}Controller({{A}}ServicePort {{as}}, {{B}}ServicePort {{bs}}, {{B}}Includes {{b}}Includes) {
+                            this.{{as}} = {{as}};
+                            this.{{bs}} = {{bs}};
+                            this.{{b}}Includes = {{b}}Includes;
+                        }
+
+                        /**
+                         * Lister les {{Bs}} d'un {{A}}, page par page.
+                         *
+                         * Du plus ancien au plus récent.
+                         *
+                         * @param id      identifiant du {{A}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                         * @param page    numéro de page, à partir de 0. Ex. {@code 0}
+                         * @param size    taille de page, de 1 à 100. Ex. {@code 20}
+                         * @param include relations des {{Bs}} à inclure, comme pour {@code GET {{Bpath}}/{id}}
+                         * @return la page demandée
+                         * @throws NotFoundException aucun {{A}} avec cet identifiant
+                         */
+                        @GetMapping
+                        {{lazyAuth}}public PageResponse<{{B}}Response> list{{A}}{{Name}}(@PathVariable UUID id,
+                                                                            @RequestParam(defaultValue = "0") int page,
+                                                                            @RequestParam(defaultValue = "20") int size,
+                                                                            @RequestParam(required = false) String include)
+                                throws NotFoundException {
+                            {{as}}.get(id);
+                            Page<{{B}}> result = {{bs}}.listBy{{FkRel}}(List.of(id), PageQuery.of(page, size));
+                            return PageResponse.of(result, {{b}}Includes.render(result.items(), Include.parse(include)));
+                        }
+                    }
+                    """, lazyImports("{{BASE}}.common.controller.PageResponse", "{{BASE}}.common.model.Page",
+                    "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{Bpkg}}.model.{{B}}", "java.util.List",
+                    "org.springframework.web.bind.annotation.RequestParam"));
+        }
+
+        String hasOneController() {
+            return fill(LAZY_HEADER + """
+                    /**
+                     * Le {{B}} d'un {{A}}.
+                     *
+                     * Sous-ressource de la relation {@code {{name}}}.
+                     */
+                    @RestController
+                    @RequestMapping("{{Apath}}/{id}/{{namePath}}")
+                    public class {{A}}{{Name}}Controller {
+
+                        private final {{A}}ServicePort {{as}};
+                        private final {{B}}ServicePort {{bs}};
+                        private final {{B}}Includes {{b}}Includes;
+
+                        public {{A}}{{Name}}Controller({{A}}ServicePort {{as}}, {{B}}ServicePort {{bs}}, {{B}}Includes {{b}}Includes) {
+                            this.{{as}} = {{as}};
+                            this.{{bs}} = {{bs}};
+                            this.{{b}}Includes = {{b}}Includes;
+                        }
+
+                        /**
+                         * Lire le {{B}} d'un {{A}}.
+                         *
+                         * @param id      identifiant du {{A}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                         * @param include relations du {{B}} à inclure, comme pour {@code GET {{Bpath}}/{id}}
+                         * @return le {{B}}
+                         * @throws NotFoundException aucun {{A}} avec cet identifiant, ou il n'a pas de {{B}}
+                         */
+                        @GetMapping
+                        {{lazyAuth}}public {{B}}Response get{{A}}{{Name}}(@PathVariable UUID id, @RequestParam(required = false) String include)
+                                throws NotFoundException {
+                            {{as}}.get(id);
+                            List<{{B}}> found = {{bs}}.listBy{{FkRel}}(List.of(id), PageQuery.of(0, 1)).items();
+                            if (found.isEmpty()) throw new NotFoundException("{{B}} of {{A}}", id);
+                            return {{b}}Includes.render(found.get(0), Include.parse(include));
+                        }
+                    }
+                    """, lazyImports("{{BASE}}.common.model.PageQuery", "{{BASE}}.{{Bpkg}}.model.{{B}}", "java.util.List",
+                    "org.springframework.web.bind.annotation.RequestParam"));
+        }
+
+        String[] lazyImports(String... more) {
+            List<String> all = new ArrayList<>(List.of("{{BASE}}.common.controller.Include", "{{BASE}}.common.exception.NotFoundException",
+                    "{{BASE}}.{{Apkg}}.port.api.{{A}}ServicePort", "{{BASE}}.{{Bpkg}}.port.api.{{B}}ServicePort",
+                    "{{BASE}}.{{Bpkg}}.controller.{{B}}Includes", "{{BASE}}.{{Bpkg}}.controller.{{B}}Response",
+                    "org.springframework.web.bind.annotation.GetMapping", "org.springframework.web.bind.annotation.PathVariable",
+                    "org.springframework.web.bind.annotation.RequestMapping", "org.springframework.web.bind.annotation.RestController",
+                    "java.util.UUID"));
+            all.addAll(List.of(more));
+            return all.toArray(String[]::new);
+        }
+
+        String onDeleteConfiguration() {
+            String rule = onDelete.equals("cascade")
+                    ? "OnDelete.cascade(\"{{A}}\", id -> {{bs}}.listBy{{FkRel}}(List.of(id)).stream().map({{B}}::id).toList(), {{bs}}::delete)"
+                    : "OnDelete.restrict(\"{{A}}\", \"{{name}}\", id -> !{{bs}}.listBy{{FkRel}}(List.of(id), PageQuery.of(0, 1)).items().isEmpty())";
+            List<String> imports = new ArrayList<>(List.of("{{BASE}}.common.model.OnDelete", "{{BASE}}.{{Bpkg}}.port.api.{{B}}ServicePort",
+                    "org.springframework.context.annotation.Bean", "org.springframework.context.annotation.Configuration", "java.util.List"));
+            imports.add(onDelete.equals("cascade") ? "{{BASE}}.{{Bpkg}}.model.{{B}}" : "{{BASE}}.common.model.PageQuery");
+            return fill("""
+                    package {{BASE}}.{{Apkg}};
+
+                    %s
+                    /** Relation {{A}}.{{name}} (générée) : ce que devient un {{A}} supprimé qui a des {{Bs}}. */
+                    @Configuration
+                    public class {{A}}{{Name}}Configuration {
+
+                        /** {{doc}} */
+                        @Bean
+                        OnDelete {{a}}{{Name}}OnDelete({{B}}ServicePort {{bs}}) {
+                            return RULE;
+                        }
+                    }
+                    """.replace("RULE", rule).replace("{{doc}}", onDelete.equals("cascade")
+                    ? "Supprimer un {{A}} supprime aussi ses {{Bs}} (--on-delete=cascade)."
+                    : "Supprimer un {{A}} qui a encore des {{Bs}} est refusé : 409 (--on-delete=restrict)."), imports.toArray(String[]::new));
+        }
+
+        String hasManyTest(boolean many) {
+            String check = many ? """
+                            Reply lazy = get({{A}}CrudTest.PATH + "/" + ownerId + "/{{namePath}}");
+                            assertThat(lazy.status()).as(lazy.raw().body()).isEqualTo(200);
+                            assertThat(lazy.body().at("/items/0/id").asString()).isEqualTo(childId);
+                            Reply eager = get({{A}}CrudTest.PATH + "/" + ownerId + "?include={{name}}");
+                            assertThat(eager.body().at("/{{name}}/0/id").asString()).as(eager.raw().body()).isEqualTo(childId);
+                    """ : """
+                            Reply lazy = get({{A}}CrudTest.PATH + "/" + ownerId + "/{{namePath}}");
+                            assertThat(lazy.status()).as(lazy.raw().body()).isEqualTo(200);
+                            assertThat(lazy.body().at("/id").asString()).isEqualTo(childId);
+                            Reply eager = get({{A}}CrudTest.PATH + "/" + ownerId + "?include={{name}}");
+                            assertThat(eager.body().at("/{{name}}/id").asString()).as(eager.raw().body()).isEqualTo(childId);
+                    """;
+            String before = many ? "" : """
+                            assertThat(get({{A}}CrudTest.PATH + "/" + ownerId + "/{{namePath}}").status()).isEqualTo(404);
+                    """;
+            String deletion = switch (onDelete) {
+                case "cascade" -> """
+                            assertThat(send("DELETE", {{A}}CrudTest.PATH + "/" + ownerId, null).status()).isEqualTo(204);
+                            assertThat(get({{B}}CrudTest.PATH + "/" + childId).status()).as("supprimé en cascade").isEqualTo(404);
+                    """;
+                case "restrict" -> """
+                            assertThat(send("DELETE", {{A}}CrudTest.PATH + "/" + ownerId, null).status()).as("refusé").isEqualTo(409);
+                            assertThat(send("DELETE", {{B}}CrudTest.PATH + "/" + childId, null).status()).isEqualTo(204);
+                            assertThat(send("DELETE", {{A}}CrudTest.PATH + "/" + ownerId, null).status()).isEqualTo(204);
+                    """;
+                default -> """
+                            assertThat(send("DELETE", {{A}}CrudTest.PATH + "/" + ownerId, null).status()).isEqualTo(204);
+                            assertThat(get({{B}}CrudTest.PATH + "/" + childId).status()).as("gardé").isEqualTo(200);
+                    """;
+            };
+            return fill("""
+                    package {{BASE}}.{{Apkg}};
+
+                    %s
+                    import static org.assertj.core.api.Assertions.assertThat;
+
+                    /** Relation {{A}}.{{name}} ({{kind}} {{B}}, générée) : preload, sous-ressource et suppression. */
+                    class {{A}}{{Name}}RelationTest extends FunctionalTest {
+
+                        @Test
+                        void the_{{nameSnake}}_are_loaded_in_both_ways() throws Exception {
+                            String ownerId = {{A}}CrudTest.createOne(this);
+                    BEFORE        String childId = {{B}}CrudTest.createOne(this, "{{fk}}", ownerId);
+
+                    CHECK        assertThat(get({{A}}CrudTest.PATH + "?size=100&include={{name}}").status()).isEqualTo(200);
+                            assertThat(get({{A}}CrudTest.PATH + "/" + UUID.randomUUID() + "/{{namePath}}").status()).isEqualTo(404);
+                        }
+
+                        @Test
+                        void deleting_the_{{aSnake}}_applies_the_rule() throws Exception {
+                            String ownerId = {{A}}CrudTest.createOne(this);
+                            String childId = {{B}}CrudTest.createOne(this, "{{fk}}", ownerId);
+
+                    DELETION    }
+                    }
+                    """.replace("BEFORE", before).replace("CHECK", check).replace("DELETION", deletion)
+                            .replace("{{kind}}", kind).replace("{{aSnake}}", separated(a.M(), "_")),
+                    "{{BASE}}.FunctionalTest", "{{BASE}}.{{Apkg}}.{{A}}CrudTest", "{{BASE}}.{{Bpkg}}.{{B}}CrudTest",
+                    "org.junit.jupiter.api.Test", "java.util.UUID");
+        }
+
+        // --- belongsToMany : table de liaison -----------------------------------------------------
+
+        String pivotMigration() {
+            return substitute("""
+                    -- Relation {{A}}.{{name}} ↔ {{B}} (générée, ./hexa relation:add). Table de liaison (ADR-0012) : un lien = une
+                    -- ligne, retirée au detach ou à la suppression de l'un des deux. Une migration appliquée ne se modifie plus.
+                    CREATE TABLE "{{pivot}}" (
+                        "{{aCol}}" ${uuid} NOT NULL REFERENCES "%s" ("id"),
+                        "{{bCol}}" ${uuid} NOT NULL REFERENCES "%s" ("id"),
+                        "created_at" ${instant},
+                        PRIMARY KEY ("{{aCol}}", "{{bCol}}")
+                    );
+                    CREATE INDEX "idx_{{pivot}}_{{bCol}}" ON "{{pivot}}" ("{{bCol}}");
+                    """.formatted(a.table(), b.table()));
+        }
+
+        String pivotPersistencePort() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}}.port.spi;
+
+                    %s
+                    /** Port SPI (généré) : les liens {{A}} ↔ {{B}} de la relation {{name}} (table de liaison {@code {{pivot}}}). */
+                    public interface {{A}}{{Name}}PersistencePort {
+
+                        /** Un lien. */
+                        record Link(UUID {{a}}Id, UUID {{b}}Id) {}
+
+                        boolean exists(UUID {{a}}Id, UUID {{b}}Id);
+
+                        void attach(UUID {{a}}Id, UUID {{b}}Id);
+
+                        void detach(UUID {{a}}Id, UUID {{b}}Id);
+
+                        /** Les liens de ces {{As}}, du plus ancien au plus récent. */
+                        List<Link> findBy{{A}}IdIn(Collection<UUID> {{a}}Ids);
+
+                        /** Les {@code {{b}}Id} d'un {{A}}, page par page, du plus ancien lien au plus récent. */
+                        Page<UUID> find{{B}}Ids(UUID {{a}}Id, PageQuery query);
+
+                        void deleteBy{{A}}Id(UUID {{a}}Id);
+
+                        void deleteBy{{B}}Id(UUID {{b}}Id);
+                    }
+                    """, "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery", "java.util.Collection", "java.util.List", "java.util.UUID");
+        }
+
+        String pivotServicePort() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}}.port.api;
+
+                    %s
+                    /** Port API (généré) : la relation {{name}}, plusieurs à plusieurs, entre {{A}} et {{B}}. */
+                    public interface {{A}}{{Name}}ServicePort {
+
+                        /** Relie un {{B}} au {{A}} (sans effet s'il l'est déjà). {{A}} inconnu → 404, {{B}} inconnu → 422. */
+                        void attach(UUID {{a}}Id, UUID {{b}}Id);
+
+                        /** Retire le lien (sans effet s'il n'existe pas). {{A}} inconnu → 404. */
+                        void detach(UUID {{a}}Id, UUID {{b}}Id);
+
+                        /** Les {{Bs}} de ces {{As}}, en lot (clé : identifiant du {{A}}) : preload. */
+                        Map<UUID, List<{{B}}>> {{name}}Of(Collection<UUID> {{a}}Ids);
+
+                        /** Les {{Bs}} d'un {{A}}, page par page. {{A}} inconnu → 404. */
+                        Page<{{B}}> {{name}}Of(UUID {{a}}Id, PageQuery query);
+
+                        /** Retire tous les liens d'un {{A}} (à sa suppression). */
+                        void forget{{A}}(UUID {{a}}Id);
+
+                        /** Retire tous les liens d'un {{B}} (à sa suppression). */
+                        void forget{{B}}(UUID {{b}}Id);
+                    }
+                    """, "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{Bpkg}}.model.{{B}}",
+                    "java.util.Collection", "java.util.List", "java.util.Map", "java.util.UUID");
+        }
+
+        String pivotService() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}}.service;
+
+                    %s
+                    /** La relation {{name}} entre {{A}} et {{B}} (générée) : implémente le port API, s'appuie sur les ports SPI. */
+                    public final class {{A}}{{Name}}Service implements {{A}}{{Name}}ServicePort {
+
+                        private final {{A}}{{Name}}PersistencePort links;
+                        private final {{A}}PersistencePort {{as}};
+                        private final {{B}}PersistencePort {{bs}};
+
+                        public {{A}}{{Name}}Service({{A}}{{Name}}PersistencePort links, {{A}}PersistencePort {{as}}, {{B}}PersistencePort {{bs}}) {
+                            this.links = links;
+                            this.{{as}} = {{as}};
+                            this.{{bs}} = {{bs}};
+                        }
+
+                        @Override
+                        public void attach(UUID {{a}}Id, UUID {{b}}Id) {
+                            if (!{{as}}.existsById({{a}}Id)) throw new NotFoundException("{{A}}", {{a}}Id);
+                            if (!{{bs}}.existsById({{b}}Id)) throw new BusinessRuleException("{{B}} " + {{b}}Id + " does not exist");
+                            if (!links.exists({{a}}Id, {{b}}Id)) links.attach({{a}}Id, {{b}}Id);
+                        }
+
+                        @Override
+                        public void detach(UUID {{a}}Id, UUID {{b}}Id) {
+                            if (!{{as}}.existsById({{a}}Id)) throw new NotFoundException("{{A}}", {{a}}Id);
+                            links.detach({{a}}Id, {{b}}Id);
+                        }
+
+                        @Override
+                        public Map<UUID, List<{{B}}>> {{name}}Of(Collection<UUID> {{a}}Ids) {
+                            if ({{a}}Ids.isEmpty()) return Map.of();
+                            List<Link> found = links.findBy{{A}}IdIn({{a}}Ids);
+                            Map<UUID, {{B}}> byId = byId(found.stream().map(Link::{{b}}Id).distinct().toList());
+                            Map<UUID, List<{{B}}>> result = new HashMap<>();
+                            for (Link link : found) {
+                                {{B}} target = byId.get(link.{{b}}Id());
+                                if (target != null) result.computeIfAbsent(link.{{a}}Id(), k -> new ArrayList<>()).add(target);
+                            }
+                            return result;
+                        }
+
+                        @Override
+                        public Page<{{B}}> {{name}}Of(UUID {{a}}Id, PageQuery query) {
+                            if (!{{as}}.existsById({{a}}Id)) throw new NotFoundException("{{A}}", {{a}}Id);
+                            Page<UUID> ids = links.find{{B}}Ids({{a}}Id, query);
+                            Map<UUID, {{B}}> byId = byId(ids.items());
+                            return new Page<>(ids.items().stream().map(byId::get).filter(Objects::nonNull).toList(),
+                                    ids.page(), ids.size(), ids.totalElements());
+                        }
+
+                        @Override
+                        public void forget{{A}}(UUID {{a}}Id) {
+                            links.deleteBy{{A}}Id({{a}}Id);
+                        }
+
+                        @Override
+                        public void forget{{B}}(UUID {{b}}Id) {
+                            links.deleteBy{{B}}Id({{b}}Id);
+                        }
+
+                        private Map<UUID, {{B}}> byId(List<UUID> ids) {
+                            Map<UUID, {{B}}> map = new HashMap<>();
+                            if (!ids.isEmpty()) {{bs}}.findAllByIds(ids).forEach(target -> map.put(target.id(), target));
+                            return map;
+                        }
+                    }
+                    """, "{{BASE}}.common.exception.BusinessRuleException", "{{BASE}}.common.exception.NotFoundException",
+                    "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{Apkg}}.port.api.{{A}}{{Name}}ServicePort",
+                    "{{BASE}}.{{Apkg}}.port.spi.{{A}}{{Name}}PersistencePort", "{{BASE}}.{{Apkg}}.port.spi.{{A}}{{Name}}PersistencePort.Link",
+                    "{{BASE}}.{{Apkg}}.port.spi.{{A}}PersistencePort", "{{BASE}}.{{Bpkg}}.port.spi.{{B}}PersistencePort",
+                    "{{BASE}}.{{Bpkg}}.model.{{B}}", "java.util.ArrayList", "java.util.Collection", "java.util.HashMap",
+                    "java.util.List", "java.util.Map", "java.util.Objects", "java.util.UUID");
+        }
+
+        /** Arguments d'un {@code new B(UUID.randomUUID(), …)} valide, lus dans l'en-tête du record B. */
+        String bSamples(Set<String> imports) throws IOException {
+            String source = Files.readString(file("domain", "main", b, "model/" + b.M()));
+            Matcher header = Pattern.compile("public record " + b.M() + "\\(UUID id,([^)]*)\\)").matcher(source);
+            if (!header.find()) fail("En-tête du record " + b.M() + " introuvable (modifié à la main ?).");
+            List<String> samples = new ArrayList<>();
+            for (String component : header.group(1).split(",")) {
+                String type = component.trim().split("\\s+")[0];
+                Type t = TYPES.get(type);
+                if (t == null) fail(b.M() + " : type « " + type + " » non pris en charge par le test généré — à écrire à la main.");
+                if (t.importName() != null) imports.add(t.importName());
+                samples.add(type.equals("UUID") ? "UUID.randomUUID()" : t.javaSample());
+            }
+            return String.join(", ", samples);
+        }
+
+        String pivotServiceTest() throws IOException {
+            Set<String> imports = new TreeSet<>(List.of("{{BASE}}.common.exception.BusinessRuleException",
+                    "{{BASE}}.common.exception.NotFoundException", "{{BASE}}.common.fake.InMemoryCrudPersistence",
+                    "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery",
+                    "{{BASE}}.{{Apkg}}.fake.InMemory{{A}}Persistence", "{{BASE}}.{{Bpkg}}.fake.InMemory{{B}}Persistence",
+                    "{{BASE}}.{{Bpkg}}.model.{{B}}", "{{BASE}}.{{Apkg}}.port.spi.{{A}}{{Name}}PersistencePort",
+                    "org.junit.jupiter.api.Test", "java.util.ArrayList", "java.util.Collection", "java.util.List", "java.util.UUID"));
+            String samples = bSamples(imports);
+            return fill("""
+                    package {{BASE}}.{{Apkg}}.service;
+
+                    %s
+                    import static org.assertj.core.api.Assertions.assertThat;
+                    import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+                    /** Tests unitaires de {{A}}{{Name}}Service (générés) : liens en mémoire, sans Spring. */
+                    class {{A}}{{Name}}ServiceTest {
+
+                        /** Table de liaison en mémoire. */
+                        static class InMemoryLinks implements {{A}}{{Name}}PersistencePort {
+                            final List<Link> links = new ArrayList<>();
+
+                            public boolean exists(UUID {{a}}Id, UUID {{b}}Id) {
+                                return links.contains(new Link({{a}}Id, {{b}}Id));
+                            }
+
+                            public void attach(UUID {{a}}Id, UUID {{b}}Id) {
+                                links.add(new Link({{a}}Id, {{b}}Id));
+                            }
+
+                            public void detach(UUID {{a}}Id, UUID {{b}}Id) {
+                                links.remove(new Link({{a}}Id, {{b}}Id));
+                            }
+
+                            public List<Link> findBy{{A}}IdIn(Collection<UUID> {{a}}Ids) {
+                                return links.stream().filter(l -> {{a}}Ids.contains(l.{{a}}Id())).toList();
+                            }
+
+                            public Page<UUID> find{{B}}Ids(UUID {{a}}Id, PageQuery query) {
+                                return InMemoryCrudPersistence.page(links.stream().filter(l -> l.{{a}}Id().equals({{a}}Id)).map(Link::{{b}}Id).toList(), query);
+                            }
+
+                            public void deleteBy{{A}}Id(UUID {{a}}Id) {
+                                links.removeIf(l -> l.{{a}}Id().equals({{a}}Id));
+                            }
+
+                            public void deleteBy{{B}}Id(UUID {{b}}Id) {
+                                links.removeIf(l -> l.{{b}}Id().equals({{b}}Id));
+                            }
+                        }
+
+                        private final UUID {{a}}Id = UUID.randomUUID();
+                        private final InMemoryLinks links = new InMemoryLinks();
+                        private final InMemory{{B}}Persistence {{bs}} = new InMemory{{B}}Persistence();
+                        private final {{A}}{{Name}}Service service =
+                                new {{A}}{{Name}}Service(links, new InMemory{{A}}Persistence().knowing({{a}}Id), {{bs}});
+
+                        private {{B}} new{{B}}() {
+                            return {{bs}}.save(new {{B}}(UUID.randomUUID(), SAMPLES));
+                        }
+
+                        @Test
+                        void attach_links_once_and_both_reads_see_it() {
+                            {{B}} target = new{{B}}();
+
+                            service.attach({{a}}Id, target.id());
+                            service.attach({{a}}Id, target.id());
+
+                            assertThat(links.links).hasSize(1);
+                            assertThat(service.{{name}}Of({{a}}Id, PageQuery.of(0, 10)).items()).containsExactly(target);
+                            assertThat(service.{{name}}Of(List.of({{a}}Id))).containsEntry({{a}}Id, List.of(target));
+                        }
+
+                        @Test
+                        void detach_and_forget_remove_links() {
+                            {{B}} first = new{{B}}();
+                            {{B}} second = new{{B}}();
+                            service.attach({{a}}Id, first.id());
+                            service.attach({{a}}Id, second.id());
+
+                            service.detach({{a}}Id, first.id());
+                            assertThat(service.{{name}}Of({{a}}Id, PageQuery.of(0, 10)).items()).containsExactly(second);
+
+                            service.forget{{B}}(second.id());
+                            assertThat(service.{{name}}Of(List.of({{a}}Id))).isEmpty();
+                        }
+
+                        @Test
+                        void an_unknown_{{aSnake}}_is_not_found_and_an_unknown_{{bSnake}}_is_refused() {
+                            assertThatThrownBy(() -> service.attach(UUID.randomUUID(), new{{B}}().id())).isInstanceOf(NotFoundException.class);
+                            assertThatThrownBy(() -> service.attach({{a}}Id, UUID.randomUUID())).isInstanceOf(BusinessRuleException.class);
+                            assertThatThrownBy(() -> service.{{name}}Of(UUID.randomUUID(), PageQuery.of(0, 10))).isInstanceOf(NotFoundException.class);
+                        }
+                    }
+                    """.replace("SAMPLES", samples).replace("{{aSnake}}", separated(a.M(), "_")).replace("{{bSnake}}", separated(b.M(), "_")),
+                    imports.toArray(String[]::new));
+        }
+
+        String pivotEntity() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}}.adapter;
+
+                    %s
+                    /**
+                     * Un lien {{A}} ↔ {{B}} (entité JPA générée) : table de liaison {@code {{pivot}}}. Pas de suppression logique :
+                     * un lien retiré disparaît (ADR-0012). Ne sort jamais d'infrastructure.
+                     */
+                    @Entity
+                    @Table(name = "{{pivot}}")
+                    @IdClass({{A}}{{Name}}Entity.Key.class)
+                    class {{A}}{{Name}}Entity {
+
+                        /** Clé composée. */
+                        record Key(UUID {{a}}Id, UUID {{b}}Id) implements Serializable {}
+
+                        @Id
+                        @Column(name = "{{aCol}}")
+                        private UUID {{a}}Id;
+
+                        @Id
+                        @Column(name = "{{bCol}}")
+                        private UUID {{b}}Id;
+
+                        @CreationTimestamp
+                        @Column(name = "created_at", updatable = false)
+                        private Instant createdAt;
+
+                        protected {{A}}{{Name}}Entity() {
+                            // requis par JPA
+                        }
+
+                        {{A}}{{Name}}Entity(UUID {{a}}Id, UUID {{b}}Id) {
+                            this.{{a}}Id = {{a}}Id;
+                            this.{{b}}Id = {{b}}Id;
+                        }
+
+                        UUID {{a}}Id() {
+                            return {{a}}Id;
+                        }
+
+                        UUID {{b}}Id() {
+                            return {{b}}Id;
+                        }
+                    }
+                    """, "jakarta.persistence.Column", "jakarta.persistence.Entity", "jakarta.persistence.Id", "jakarta.persistence.IdClass",
+                    "jakarta.persistence.Table", "org.hibernate.annotations.CreationTimestamp", "java.io.Serializable",
+                    "java.time.Instant", "java.util.UUID");
+        }
+
+        String pivotRepository() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}}.adapter;
+
+                    %s
+                    /** Repository Spring Data de la table de liaison {@code {{pivot}}} (généré). */
+                    interface {{A}}{{Name}}SpringDataRepository extends JpaRepository<{{A}}{{Name}}Entity, {{A}}{{Name}}Entity.Key> {
+
+                        List<{{A}}{{Name}}Entity> findBy{{A}}IdInOrderByCreatedAtAsc(Collection<UUID> {{a}}Ids);
+
+                        Page<{{A}}{{Name}}Entity> findBy{{A}}Id(UUID {{a}}Id, Pageable pageable);
+
+                        void deleteBy{{A}}Id(UUID {{a}}Id);
+
+                        void deleteBy{{B}}Id(UUID {{b}}Id);
+                    }
+                    """, "org.springframework.data.domain.Page", "org.springframework.data.domain.Pageable",
+                    "org.springframework.data.jpa.repository.JpaRepository", "java.util.Collection", "java.util.List", "java.util.UUID");
+        }
+
+        String pivotAdapter() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}}.adapter;
+
+                    %s
+                    /** Adaptateur JPA de la table de liaison {@code {{pivot}}} (généré). */
+                    @Repository
+                    class {{A}}{{Name}}JpaAdapter implements {{A}}{{Name}}PersistencePort {
+
+                        private final {{A}}{{Name}}SpringDataRepository repository;
+
+                        {{A}}{{Name}}JpaAdapter({{A}}{{Name}}SpringDataRepository repository) {
+                            this.repository = repository;
+                        }
+
+                        @Override
+                        public boolean exists(UUID {{a}}Id, UUID {{b}}Id) {
+                            return repository.existsById(new {{A}}{{Name}}Entity.Key({{a}}Id, {{b}}Id));
+                        }
+
+                        @Override
+                        public void attach(UUID {{a}}Id, UUID {{b}}Id) {
+                            repository.save(new {{A}}{{Name}}Entity({{a}}Id, {{b}}Id));
+                        }
+
+                        @Override
+                        @Transactional
+                        public void detach(UUID {{a}}Id, UUID {{b}}Id) {
+                            repository.deleteById(new {{A}}{{Name}}Entity.Key({{a}}Id, {{b}}Id));
+                        }
+
+                        @Override
+                        public List<Link> findBy{{A}}IdIn(Collection<UUID> {{a}}Ids) {
+                            return repository.findBy{{A}}IdInOrderByCreatedAtAsc({{a}}Ids).stream()
+                                    .map(e -> new Link(e.{{a}}Id(), e.{{b}}Id())).toList();
+                        }
+
+                        @Override
+                        public Page<UUID> find{{B}}Ids(UUID {{a}}Id, PageQuery query) {
+                            var result = repository.findBy{{A}}Id({{a}}Id, PageRequest.of(query.page(), query.size(), Sort.by("createdAt", "{{b}}Id")));
+                            return new Page<>(result.map({{A}}{{Name}}Entity::{{b}}Id).getContent(), query.page(), query.size(), result.getTotalElements());
+                        }
+
+                        @Override
+                        @Transactional
+                        public void deleteBy{{A}}Id(UUID {{a}}Id) {
+                            repository.deleteBy{{A}}Id({{a}}Id);
+                        }
+
+                        @Override
+                        @Transactional
+                        public void deleteBy{{B}}Id(UUID {{b}}Id) {
+                            repository.deleteBy{{B}}Id({{b}}Id);
+                        }
+                    }
+                    """, "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery",
+                    "{{BASE}}.{{Apkg}}.port.spi.{{A}}{{Name}}PersistencePort", "org.springframework.data.domain.PageRequest",
+                    "org.springframework.data.domain.Sort", "org.springframework.stereotype.Repository",
+                    "org.springframework.transaction.annotation.Transactional", "java.util.Collection", "java.util.List", "java.util.UUID");
+        }
+
+        String pivotRelation() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}}.controller;
+
+                    %s
+                    /** Relation belongsToMany (générée) : les {{Bs}} de chaque {{A}}, {@code ?include={{name}}}, en une requête. */
+                    @Component
+                    class {{A}}{{Name}}Relation implements Relation<{{A}}> {
+
+                        private final {{A}}{{Name}}ServicePort links;
+                        private final ObjectProvider<{{B}}Includes> {{b}}Includes;
+
+                        {{A}}{{Name}}Relation({{A}}{{Name}}ServicePort links, ObjectProvider<{{B}}Includes> {{b}}Includes) {
+                            this.links = links;
+                            this.{{b}}Includes = {{b}}Includes;
+                        }
+
+                        @Override
+                        public String name() {
+                            return "{{name}}";
+                        }
+                    {{preloaded}}
+                        @Override
+                        {{readAuth}}public Map<UUID, List<{{B}}Response>> load(List<{{A}}> models, Include nested) {
+                            Map<UUID, List<{{B}}>> byOwner = links.{{name}}Of(Includes.ids(models, {{A}}::id));
+                            List<{{B}}> all = byOwner.values().stream().flatMap(List::stream).distinct().toList();
+                            Map<UUID, {{B}}Response> rendered = Includes.byKey({{b}}Includes.getObject().render(all, nested), {{B}}Response::id);
+                            return Includes.perModel(models, {{A}}::id,
+                                    m -> byOwner.getOrDefault(m.id(), List.of()).stream().map(t -> rendered.get(t.id())).toList());
+                        }
+                    }
+                    """, "{{BASE}}.common.controller.Include", "{{BASE}}.common.controller.Includes", "{{BASE}}.common.controller.Relation",
+                    "{{BASE}}.{{Apkg}}.model.{{A}}", "{{BASE}}.{{Apkg}}.port.api.{{A}}{{Name}}ServicePort", "{{BASE}}.{{Bpkg}}.model.{{B}}",
+                    "{{BASE}}.{{Bpkg}}.controller.{{B}}Includes", "{{BASE}}.{{Bpkg}}.controller.{{B}}Response",
+                    "org.springframework.beans.factory.ObjectProvider", "org.springframework.stereotype.Component",
+                    "java.util.List", "java.util.Map", "java.util.UUID");
+        }
+
+        String pivotController() {
+            return fill(LAZY_HEADER + """
+                    /**
+                     * Les {{Bs}} d'un {{A}}.
+                     *
+                     * Relation plusieurs à plusieurs {@code {{name}}} : lister, relier et délier. Un lien disparaît aussi quand
+                     * le {{A}} ou le {{B}} est supprimé.
+                     */
+                    @RestController
+                    @RequestMapping("{{Apath}}/{id}/{{namePath}}")
+                    public class {{A}}{{Name}}Controller {
+
+                        private final {{A}}{{Name}}ServicePort links;
+                        private final {{B}}Includes {{b}}Includes;
+
+                        public {{A}}{{Name}}Controller({{A}}{{Name}}ServicePort links, {{B}}Includes {{b}}Includes) {
+                            this.links = links;
+                            this.{{b}}Includes = {{b}}Includes;
+                        }
+
+                        /**
+                         * Lister les {{Bs}} d'un {{A}}, page par page.
+                         *
+                         * Du plus ancien lien au plus récent.
+                         *
+                         * @param id      identifiant du {{A}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                         * @param page    numéro de page, à partir de 0. Ex. {@code 0}
+                         * @param size    taille de page, de 1 à 100. Ex. {@code 20}
+                         * @param include relations des {{Bs}} à inclure, comme pour {@code GET {{Bpath}}/{id}}
+                         * @return la page demandée
+                         * @throws NotFoundException aucun {{A}} avec cet identifiant
+                         */
+                        @GetMapping
+                        {{lazyAuth}}public PageResponse<{{B}}Response> list{{A}}{{Name}}(@PathVariable UUID id,
+                                                                            @RequestParam(defaultValue = "0") int page,
+                                                                            @RequestParam(defaultValue = "20") int size,
+                                                                            @RequestParam(required = false) String include)
+                                throws NotFoundException {
+                            Page<{{B}}> result = links.{{name}}Of(id, PageQuery.of(page, size));
+                            return PageResponse.of(result, {{b}}Includes.render(result.items(), Include.parse(include)));
+                        }
+
+                        /**
+                         * Relier un {{B}} à un {{A}}.
+                         *
+                         * Sans effet s'ils sont déjà reliés.
+                         *
+                         * @param id      identifiant du {{A}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                         * @param {{b}}Id identifiant du {{B}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                         * @return le lien existe
+                         * @throws NotFoundException aucun {{A}} avec cet identifiant
+                         * @throws BusinessRuleException aucun {{B}} avec cet identifiant
+                         */
+                        @PutMapping("/{{{b}}Id}")
+                        @ResponseStatus(HttpStatus.NO_CONTENT)
+                        {{updateAuth}}public void attach{{A}}{{Name}}(@PathVariable UUID id, @PathVariable UUID {{b}}Id)
+                                throws NotFoundException, BusinessRuleException {
+                            links.attach(id, {{b}}Id);
+                        }
+
+                        /**
+                         * Délier un {{B}} d'un {{A}}.
+                         *
+                         * Sans effet s'ils ne sont pas reliés.
+                         *
+                         * @param id      identifiant du {{A}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                         * @param {{b}}Id identifiant du {{B}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                         * @return le lien n'existe plus
+                         * @throws NotFoundException aucun {{A}} avec cet identifiant
+                         */
+                        @DeleteMapping("/{{{b}}Id}")
+                        @ResponseStatus(HttpStatus.NO_CONTENT)
+                        {{updateAuth}}public void detach{{A}}{{Name}}(@PathVariable UUID id, @PathVariable UUID {{b}}Id) throws NotFoundException {
+                            links.detach(id, {{b}}Id);
+                        }
+                    }
+                    """, "{{BASE}}.common.controller.Include", "{{BASE}}.common.controller.PageResponse",
+                    "{{BASE}}.common.exception.BusinessRuleException", "{{BASE}}.common.exception.NotFoundException",
+                    "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{Apkg}}.port.api.{{A}}{{Name}}ServicePort",
+                    "{{BASE}}.{{Bpkg}}.model.{{B}}", "{{BASE}}.{{Bpkg}}.controller.{{B}}Includes", "{{BASE}}.{{Bpkg}}.controller.{{B}}Response",
+                    "org.springframework.http.HttpStatus", "org.springframework.web.bind.annotation.DeleteMapping",
+                    "org.springframework.web.bind.annotation.GetMapping", "org.springframework.web.bind.annotation.PathVariable",
+                    "org.springframework.web.bind.annotation.PutMapping", "org.springframework.web.bind.annotation.RequestMapping",
+                    "org.springframework.web.bind.annotation.RequestParam", "org.springframework.web.bind.annotation.ResponseStatus",
+                    "org.springframework.web.bind.annotation.RestController", "java.util.UUID");
+        }
+
+        String pivotConfiguration() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}};
+
+                    %s
+                    /** Câblage de la relation {{A}}.{{name}} ↔ {{B}} (généré) : le service, et les liens retirés à la suppression. */
+                    @Configuration
+                    public class {{A}}{{Name}}Configuration {
+
+                        @Bean
+                        {{A}}{{Name}}ServicePort {{a}}{{Name}}Service({{A}}{{Name}}PersistencePort links, {{A}}PersistencePort {{as}},
+                                                                {{B}}PersistencePort {{bs}}) {
+                            return new {{A}}{{Name}}Service(links, {{as}}, {{bs}});
+                        }
+
+                        /** Supprimer un {{A}} retire ses liens. */
+                        @Bean
+                        OnDelete {{a}}{{Name}}On{{A}}Delete({{A}}{{Name}}ServicePort links) {
+                            return new OnDelete("{{A}}", links::forget{{A}});
+                        }
+
+                        /** Supprimer un {{B}} retire ses liens. */
+                        @Bean
+                        OnDelete {{a}}{{Name}}On{{B}}Delete({{A}}{{Name}}ServicePort links) {
+                            return new OnDelete("{{B}}", links::forget{{B}});
+                        }
+                    }
+                    """, "{{BASE}}.common.model.OnDelete", "{{BASE}}.{{Apkg}}.port.api.{{A}}{{Name}}ServicePort",
+                    "{{BASE}}.{{Apkg}}.port.spi.{{A}}{{Name}}PersistencePort", "{{BASE}}.{{Apkg}}.port.spi.{{A}}PersistencePort",
+                    "{{BASE}}.{{Bpkg}}.port.spi.{{B}}PersistencePort", "{{BASE}}.{{Apkg}}.service.{{A}}{{Name}}Service",
+                    "org.springframework.context.annotation.Bean", "org.springframework.context.annotation.Configuration");
+        }
+
+        String pivotTest() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}};
+
+                    %s
+                    import static org.assertj.core.api.Assertions.assertThat;
+
+                    /** Relation {{A}}.{{name}} (belongsToMany {{B}}, générée) : relier, lister, inclure, délier. */
+                    class {{A}}{{Name}}RelationTest extends FunctionalTest {
+
+                        @Test
+                        void links_are_attached_listed_included_and_detached() throws Exception {
+                            String ownerId = {{A}}CrudTest.createOne(this);
+                            String targetId = {{B}}CrudTest.createOne(this);
+                            String list = {{A}}CrudTest.PATH + "/" + ownerId + "/{{namePath}}";
+
+                            assertThat(send("PUT", list + "/" + targetId, null).status()).isEqualTo(204);
+                            assertThat(send("PUT", list + "/" + targetId, null).status()).as("idempotent").isEqualTo(204);
+                            Reply lazy = get(list);
+                            assertThat(lazy.status()).as(lazy.raw().body()).isEqualTo(200);
+                            assertThat(lazy.body().get("totalElements").asLong()).isEqualTo(1);
+                            assertThat(lazy.body().at("/items/0/id").asString()).isEqualTo(targetId);
+                            Reply eager = get({{A}}CrudTest.PATH + "/" + ownerId + "?include={{name}}");
+                            assertThat(eager.body().at("/{{name}}/0/id").asString()).as(eager.raw().body()).isEqualTo(targetId);
+
+                            assertThat(send("PUT", list + "/" + UUID.randomUUID(), null).status()).isEqualTo(422);
+                            assertThat(send("PUT", {{A}}CrudTest.PATH + "/" + UUID.randomUUID() + "/{{namePath}}/" + targetId, null).status()).isEqualTo(404);
+
+                            assertThat(send("DELETE", list + "/" + targetId, null).status()).isEqualTo(204);
+                            assertThat(get(list).body().get("totalElements").asLong()).isZero();
+                        }
+
+                        @Test
+                        void deleting_the_{{bSnake}}_removes_its_links() throws Exception {
+                            String ownerId = {{A}}CrudTest.createOne(this);
+                            String targetId = {{B}}CrudTest.createOne(this);
+                            String list = {{A}}CrudTest.PATH + "/" + ownerId + "/{{namePath}}";
+                            assertThat(send("PUT", list + "/" + targetId, null).status()).isEqualTo(204);
+
+                            assertThat(send("DELETE", {{B}}CrudTest.PATH + "/" + targetId, null).status()).isEqualTo(204);
+
+                            assertThat(get(list).body().get("totalElements").asLong()).isZero();
+                            assertThat(send("DELETE", {{A}}CrudTest.PATH + "/" + ownerId, null).status()).isEqualTo(204);
+                        }
+                    }
+                    """.replace("{{bSnake}}", separated(b.M(), "_")),
+                    "{{BASE}}.FunctionalTest", "{{BASE}}.{{Apkg}}.{{A}}CrudTest", "{{BASE}}.{{Bpkg}}.{{B}}CrudTest",
+                    "org.junit.jupiter.api.Test", "java.util.UUID");
+        }
+
+        // --- hasManyThrough -----------------------------------------------------------------------
+
+        String throughRelation() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}}.controller;
+
+                    %s
+                    /**
+                     * Relation hasManyThrough (générée) : les {{Bs}} de chaque {{A}}, par ses {{Cs}} ({{C}}.{{throughFk}}, puis
+                     * {{B}}.{{fk}}), {@code ?include={{name}}} : deux requêtes, quelle que soit la taille de la page.
+                     */
+                    @Component
+                    class {{A}}{{Name}}Relation implements Relation<{{A}}> {
+
+                        private final {{C}}ServicePort {{cs}};
+                        private final {{B}}ServicePort {{bs}};
+                        private final ObjectProvider<{{B}}Includes> {{b}}Includes;
+
+                        {{A}}{{Name}}Relation({{C}}ServicePort {{cs}}, {{B}}ServicePort {{bs}}, ObjectProvider<{{B}}Includes> {{b}}Includes) {
+                            this.{{cs}} = {{cs}};
+                            this.{{bs}} = {{bs}};
+                            this.{{b}}Includes = {{b}}Includes;
+                        }
+
+                        @Override
+                        public String name() {
+                            return "{{name}}";
+                        }
+                    {{preloaded}}
+                        @Override
+                        {{readAuth}}public Map<UUID, List<{{B}}Response>> load(List<{{A}}> models, Include nested) {
+                            // ponytail: tous les {{Cs}} des {{As}} de la page sont lus ; paginer si un {{A}} en a des milliers.
+                            List<{{C}}> through = {{cs}}.listBy{{ThroughFkRel}}(Includes.ids(models, {{A}}::id));
+                            Map<UUID, UUID> ownerOf = Includes.perModel(through, {{C}}::id, {{C}}::{{throughFk}});
+                            List<{{B}}Response> all = {{b}}Includes.getObject().render({{bs}}.listBy{{FkRel}}(ownerOf.keySet()), nested);
+                            Map<UUID, List<{{B}}Response>> byOwner = Includes.groupBy(all, r -> ownerOf.get(r.{{fk}}()));
+                            return Includes.perModel(models, {{A}}::id, m -> byOwner.getOrDefault(m.id(), List.of()));
+                        }
+                    }
+                    """, "{{BASE}}.common.controller.Include", "{{BASE}}.common.controller.Includes", "{{BASE}}.common.controller.Relation",
+                    "{{BASE}}.{{Apkg}}.model.{{A}}", "{{BASE}}.{{Cpkg}}.model.{{C}}", "{{BASE}}.{{Cpkg}}.port.api.{{C}}ServicePort",
+                    "{{BASE}}.{{Bpkg}}.port.api.{{B}}ServicePort", "{{BASE}}.{{Bpkg}}.controller.{{B}}Includes",
+                    "{{BASE}}.{{Bpkg}}.controller.{{B}}Response", "org.springframework.beans.factory.ObjectProvider",
+                    "org.springframework.stereotype.Component", "java.util.List", "java.util.Map", "java.util.UUID");
+        }
+
+        String throughController() {
+            return fill(LAZY_HEADER + """
+                    /**
+                     * Les {{Bs}} d'un {{A}}, par ses {{Cs}}.
+                     *
+                     * Sous-ressource de la relation {@code {{name}}} : les {{Bs}} des {{Cs}} d'un {{A}}, page par page.
+                     */
+                    @RestController
+                    @RequestMapping("{{Apath}}/{id}/{{namePath}}")
+                    public class {{A}}{{Name}}Controller {
+
+                        private final {{A}}ServicePort {{as}};
+                        private final {{C}}ServicePort {{cs}};
+                        private final {{B}}ServicePort {{bs}};
+                        private final {{B}}Includes {{b}}Includes;
+
+                        public {{A}}{{Name}}Controller({{A}}ServicePort {{as}}, {{C}}ServicePort {{cs}}, {{B}}ServicePort {{bs}},
+                                                       {{B}}Includes {{b}}Includes) {
+                            this.{{as}} = {{as}};
+                            this.{{cs}} = {{cs}};
+                            this.{{bs}} = {{bs}};
+                            this.{{b}}Includes = {{b}}Includes;
+                        }
+
+                        /**
+                         * Lister les {{Bs}} d'un {{A}}, page par page.
+                         *
+                         * Ceux de tous ses {{Cs}}, du plus ancien au plus récent.
+                         *
+                         * @param id      identifiant du {{A}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                         * @param page    numéro de page, à partir de 0. Ex. {@code 0}
+                         * @param size    taille de page, de 1 à 100. Ex. {@code 20}
+                         * @param include relations des {{Bs}} à inclure, comme pour {@code GET {{Bpath}}/{id}}
+                         * @return la page demandée
+                         * @throws NotFoundException aucun {{A}} avec cet identifiant
+                         */
+                        @GetMapping
+                        {{lazyAuth}}public PageResponse<{{B}}Response> list{{A}}{{Name}}(@PathVariable UUID id,
+                                                                            @RequestParam(defaultValue = "0") int page,
+                                                                            @RequestParam(defaultValue = "20") int size,
+                                                                            @RequestParam(required = false) String include)
+                                throws NotFoundException {
+                            {{as}}.get(id);
+                            Set<UUID> through = Includes.ids({{cs}}.listBy{{ThroughFkRel}}(List.of(id)), {{C}}::id);
+                            Page<{{B}}> result = {{bs}}.listBy{{FkRel}}(through, PageQuery.of(page, size));
+                            return PageResponse.of(result, {{b}}Includes.render(result.items(), Include.parse(include)));
+                        }
+                    }
+                    """, lazyImports("{{BASE}}.common.controller.PageResponse", "{{BASE}}.common.controller.Includes",
+                    "{{BASE}}.common.model.Page", "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{Bpkg}}.model.{{B}}",
+                    "{{BASE}}.{{Cpkg}}.model.{{C}}", "{{BASE}}.{{Cpkg}}.port.api.{{C}}ServicePort", "java.util.List", "java.util.Set",
+                    "org.springframework.web.bind.annotation.RequestParam"));
+        }
+
+        String throughTest() {
+            return fill("""
+                    package {{BASE}}.{{Apkg}};
+
+                    %s
+                    import static org.assertj.core.api.Assertions.assertThat;
+
+                    /** Relation {{A}}.{{name}} (hasManyThrough {{B}} par {{C}}, générée) : preload et sous-ressource. */
+                    class {{A}}{{Name}}RelationTest extends FunctionalTest {
+
+                        @Test
+                        void the_{{nameSnake}}_are_loaded_through_the_{{cs}}() throws Exception {
+                            String ownerId = {{A}}CrudTest.createOne(this);
+                            String throughId = {{C}}CrudTest.createOne(this, "{{throughFk}}", ownerId);
+                            String targetId = {{B}}CrudTest.createOne(this, "{{fk}}", throughId);
+
+                            Reply lazy = get({{A}}CrudTest.PATH + "/" + ownerId + "/{{namePath}}");
+                            assertThat(lazy.status()).as(lazy.raw().body()).isEqualTo(200);
+                            assertThat(lazy.body().at("/items/0/id").asString()).isEqualTo(targetId);
+                            Reply eager = get({{A}}CrudTest.PATH + "/" + ownerId + "?include={{name}}");
+                            assertThat(eager.body().at("/{{name}}/0/id").asString()).as(eager.raw().body()).isEqualTo(targetId);
+                            assertThat(get({{A}}CrudTest.PATH + "/" + UUID.randomUUID() + "/{{namePath}}").status()).isEqualTo(404);
+                        }
+                    }
+                    """, "{{BASE}}.FunctionalTest", "{{BASE}}.{{Apkg}}.{{A}}CrudTest", "{{BASE}}.{{Bpkg}}.{{B}}CrudTest",
+                    "{{BASE}}.{{Cpkg}}.{{C}}CrudTest", "org.junit.jupiter.api.Test", "java.util.UUID");
+        }
+    }
+
+    /** Ajoute la relation à la réponse de A, entre repères : champ, valeur, doc, imports. */
+    static void addToResponse(Path response, String name, String type, String doc, List<String> imports) throws IOException {
+        String text = Files.readString(response);
+        String fieldsAnchor = "        // hexa:anchor relation-fields\n";
+        String valuesAnchor = "                // hexa:anchor relation-values\n";
+        if (!text.contains(fieldsAnchor) || !text.contains(valuesAnchor)) {
+            fail(response + " : repères « hexa:anchor relation-fields / relation-values » introuvables.");
+        }
+        text = text.replace(fieldsAnchor, "        // hexa:begin relation-" + name + "\n        , @JsonInclude(JsonInclude.Include.NON_NULL) "
+                + type + " " + name + "\n        // hexa:end relation-" + name + "\n" + fieldsAnchor);
+        text = text.replace(valuesAnchor, "                // hexa:begin relation-" + name + "\n                , (" + type
+                + ") relations.apply(\"" + name + "\")\n                // hexa:end relation-" + name + "\n" + valuesAnchor);
+        Matcher docEnd = Pattern.compile("(?m)^ \\*/\\R(?=public record)").matcher(text);
+        if (docEnd.find()) text = text.substring(0, docEnd.start()) + " * @param " + name + " " + doc + "\n" + text.substring(docEnd.start());
+        for (String i : imports) {
+            String line = "import " + i + ";\n";
+            if (text.contains(line)) continue;
+            int at = text.indexOf("\n\n", text.indexOf("package ")) + 2;
+            text = text.substring(0, at) + line + text.substring(at);
+        }
+        Files.writeString(response, sortImports(text));
+    }
+
+    /** Trie le bloc d'imports (non statiques) d'un fichier. */
+    static String sortImports(String text) {
+        Matcher block = Pattern.compile("(?m)(^import (?!static)[^;]+;\\R)+").matcher(text);
+        if (!block.find()) return text;
+        String sorted = new TreeSet<>(List.of(block.group().split("\\R"))).stream().filter(l -> !l.isBlank())
+                .collect(Collectors.joining("\n", "", "\n"));
+        return text.substring(0, block.start()) + sorted + text.substring(block.end());
+    }
+
+    /** Réécrit la liste des relations dans la doc du paramètre {@code include} du contrôleur de A. */
+    static void updateIncludeDoc(Path root, String base, ModelInfo a, String name, boolean add) throws IOException {
+        Path controller = src(root, base, a.pkg(), "application", "main", "controller/" + a.M() + "Controller");
+        String text = Files.readString(controller);
+        Matcher current = Pattern.compile("Disponibles : ([^.]*)\\.").matcher(text);
+        if (!current.find()) return;   // doc modifiée à la main : on n'y touche pas
+        List<String> names = new ArrayList<>(current.group(1).equals("aucune") ? List.of() : List.of(current.group(1).split(", ")));
+        if (add) names.add(name);
+        else names.remove(name);
+        String updated = Pattern.compile("(?m)^(\\s*\\* @param include\\s+).*$").matcher(text)
+                .replaceAll(m -> Matcher.quoteReplacement(m.group(1) + includeDoc(names)));
+        Files.writeString(controller, updated);
+    }
+
+    /** {@code relation:remove A nom} : les fichiers de la relation, ses champs dans la réponse, sa table de liaison. */
+    static void removeRelation(Path root, String base, String A, String name, boolean yes) throws IOException {
+        ModelInfo a = info(root, base, A);
+        Path response = src(root, base, a.pkg(), "application", "main", "controller/" + A + "Response");
+        String text = Files.readString(response);
+        if (!text.contains("// hexa:begin relation-" + name + "\n")) {
+            if (text.contains("relations.apply(\"" + name + "\")")) {
+                fail("« " + name + " » vient d'un champ de " + A + " (belongsTo) : elle part avec le champ (voir docs/GENERATEUR.md).");
+            }
+            fail(A + " n'a pas de relation « " + name + " » générée par relation:add.");
+        }
+        String prefix = A + capitalize(name);
+        Pattern own = Pattern.compile(prefix + "(Relation|Controller|Configuration|RelationTest|ServicePort|Service|ServiceTest"
+                + "|PersistencePort|Entity|SpringDataRepository|JpaAdapter)\\.java");
+        List<Path> files = new ArrayList<>();
+        for (String module : List.of("domain", "application", "infrastructure", "launcher")) {
+            for (String scope : List.of("main", "test")) {
+                Path dir = root.resolve(module).resolve("src").resolve(scope).resolve("java").resolve(base.replace('.', '/')).resolve(a.pkg());
+                if (!Files.isDirectory(dir)) continue;
+                try (Stream<Path> walk = Files.walk(dir)) {
+                    walk.filter(p -> own.matcher(p.getFileName().toString()).matches()).forEach(files::add);
+                }
+            }
+        }
+        Path migrations = root.resolve("launcher/src/main/resources/db/migration");
+        String pivot = separated(A, "_") + "_" + separated(name, "_");
+        if (Files.isDirectory(migrations)) {
+            try (Stream<Path> list = Files.list(migrations)) {
+                list.filter(p -> p.getFileName().toString().endsWith("__create_" + pivot + ".sql")).forEach(files::add);
+            }
+        }
+
+        // Du code ajouté à la main qui importe ces classes ne compilerait plus : on refuse.
+        List<String> classes = files.stream().map(p -> p.getFileName().toString()).filter(n -> n.endsWith(".java"))
+                .map(n -> n.substring(0, n.length() - 5)).toList();
+        List<String> users = new ArrayList<>();
+        for (String module : List.of("domain", "application", "infrastructure", "launcher")) {
+            Path src = root.resolve(module).resolve("src");
+            if (!Files.isDirectory(src)) continue;
+            try (Stream<Path> walk = Files.walk(src)) {
+                for (Path f : walk.filter(p -> p.toString().endsWith(".java") && !files.contains(p)).toList()) {
+                    // Les blocs posés par la relation elle-même (test désactivé) partent avec elle.
+                    String code = Files.readString(f).replaceAll("(?s)// hexa:begin relation-" + Pattern.quote(A + "." + name)
+                            + "\\R.*?// hexa:end relation-" + Pattern.quote(A + "." + name), "");
+                    if (classes.stream().anyMatch(c -> Pattern.compile("\\b" + c + "\\b").matcher(code).find())) {
+                        users.add(root.relativize(f).toString());
+                    }
+                }
+            }
+        }
+        if (!users.isEmpty()) fail("Impossible : ces fichiers utilisent encore la relation :\n  " + String.join("\n  ", users));
+
+        System.out.println("Seront supprimés :");
+        files.forEach(f -> System.out.println("  - " + root.relativize(f)));
+        System.out.println("  ~ " + root.relativize(response) + "  (champ " + name + ")");
+        if (files.stream().anyMatch(f -> f.toString().endsWith(".sql"))) {
+            System.out.println("\n⚠️  Si cette migration a déjà été appliquée sur une base partagée (recette, prod), ne la supprimez pas :"
+                    + "\n    ajoutez plutôt une migration « DROP TABLE ». Supprimer est sans risque en dev (H2 en mémoire).");
+        }
+        if (!yes) {
+            if (System.console() == null) fail("\nAjoutez --yes pour confirmer (aucune console interactive).");
+            String answer = System.console().readLine("\nConfirmer ? [o/N] ");
+            if (answer == null || !answer.trim().toLowerCase().startsWith("o")) fail("Annulé, rien n'a été supprimé.");
+        }
+
+        for (Path f : files) Files.delete(f);
+        // Tests désactivés par la règle --on-delete de la relation : rétablis.
+        try (Stream<Path> tests = Files.walk(root.resolve("launcher/src/test/java"))) {
+            String marker = "relation-" + A + "." + name;
+            for (Path t : tests.filter(p -> p.toString().endsWith(".java")).toList()) {
+                String code = Files.readString(t);
+                if (!code.contains("// hexa:begin " + marker + "\n")) continue;
+                Files.writeString(t, code.replaceAll("(?m)^[ \\t]*// hexa:begin " + Pattern.quote(marker) + "\\R(?s:.*?)^[ \\t]*// hexa:end "
+                        + Pattern.quote(marker) + "\\R", ""));
+            }
+        }
+        text = text.replaceAll("(?m)^[ \\t]*// hexa:begin relation-" + name + "\\R(?s:.*?)^[ \\t]*// hexa:end relation-" + name + "\\R", "");
+        text = text.replaceAll("(?m)^ \\* @param " + name + " .*\\R", "");
+        // Imports devenus inutiles (réponse de B, List).
+        Matcher imports = Pattern.compile("(?m)^import ([\\w.]+)\\.(\\w+);\\R").matcher(text);
+        StringBuilder kept = new StringBuilder();
+        while (imports.find()) {
+            String simple = imports.group(2);
+            String rest = text.substring(0, imports.start()) + text.substring(imports.end());
+            boolean used = Pattern.compile("\\b" + simple + "\\b").matcher(rest.replaceAll("(?m)^import .*$", "")).find();
+            imports.appendReplacement(kept, used ? Matcher.quoteReplacement(imports.group()) : "");
+        }
+        imports.appendTail(kept);
+        Files.writeString(response, kept.toString());
+        updateIncludeDoc(root, base, a, name, false);
+        System.out.println("Relation " + A + "." + name + " retirée. Ensuite : ./hexa test");
     }
 
     static void fail(String message) {

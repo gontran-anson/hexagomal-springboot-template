@@ -18,6 +18,8 @@ C'est tout : `POST/GET/PUT/DELETE /users` fonctionnent, sont documentés dans `/
 ```
 ./hexa module:create <Modèle> <champ:Type>... [--plural=<Pluriel>] [--access=roles|authenticated|public]
 ./hexa module:remove <Modèle> [--yes]
+./hexa relation:add <A> hasMany|hasOne|belongsToMany|hasManyThrough <B> [options]   (voir Relations)
+./hexa relation:remove <A> <nom> [--yes]
 ```
 
 | Élément | Règle | Exemple |
@@ -25,7 +27,8 @@ C'est tout : `POST/GET/PUT/DELETE /users` fonctionnent, sont documentés dans `/
 | `<Modèle>` | PascalCase, singulier | `User`, `BlogPost` |
 | `<champ>` | camelCase. Interdits : `id` (généré automatiquement), mots-clés Java, `command`, `model`, `entity`, `request`, `page`, `size`, `createdAt`, `updatedAt` | `firstName` |
 | `<Type>` | `String` `Integer` `Long` `Double` `Boolean` `BigDecimal` `LocalDate` `Instant` `UUID` | `age:Integer` |
-| `<Type>` = un modèle | **Référence** vers un module déjà généré (voir [Relations](#relations-entre-modèles)) | `author:User` |
+| `<Type>` = un modèle | **Référence** (belongsTo) vers un module déjà généré, ou vers lui-même si facultative (voir [Relations](#relations-entre-modèles)) | `author:User` |
+| `<Type>:optional` | Référence **facultative** (colonne `NULL` permise). `author:User?` aussi, entre guillemets sous zsh | `parent:Category:optional` |
 | `--plural` | Pluriel irrégulier (par défaut : règles anglaises simples, `Category` → `Categories`) | `--plural=People` |
 | `--access` | Avec l'outil d'authentification seulement : qui peut appeler le module. `roles` (défaut) : `@PreAuthorize` par action et rôles `post:read…delete` créés par la migration, donnés au profil `admin` ; `authenticated` : tout compte connecté ; `public` : sans jeton. Sans l'option, la question est posée ([AUTH.md](AUTH.md)) | `--access=public` |
 
@@ -34,20 +37,24 @@ table), il s'arrête sans rien écrire.
 
 ## Ce qui est généré
 
-Pour `./hexa module:create BlogPost title:String` (package `blogpost`, route `/blog-posts`, table `blog_posts`) — 14 fichiers :
+Pour `./hexa module:create BlogPost title:String` (package `blogpost`, route `/blog-posts`, table `blog_posts`) — 16 fichiers,
+plus un par référence :
 
 | Module | Fichier | Rôle |
 | --- | --- | --- |
 | domain | `model/BlogPost.java` | Le modèle (record immuable, champs obligatoires) |
-| domain | `port/api/BlogPostServicePort.java` | Port API (ce que le contrôleur appelle) : `create` `get` `list` `update` `delete` + record `Command` |
+| domain | `port/api/BlogPostServicePort.java` | Port API (ce que le contrôleur appelle) : `create` `get` `list` `update` `delete` `getAll`, `listBy<Relation>` par référence, + record `Command` |
 | domain | `service/BlogPostService.java` | Son implémentation : la logique métier (vérifie l'existence, les références…) |
 | domain | `port/spi/BlogPostPersistencePort.java` | Port SPI de persistance — étend `CrudPersistencePort<BlogPost, UUID>` |
-| domain (test) | `service/BlogPostServiceTest.java` | 7 tests unitaires (8 avec références), persistance en mémoire |
+| domain (test) | `service/BlogPostServiceTest.java` | Tests unitaires, persistance en mémoire |
+| domain (test) | `fake/InMemoryBlogPostPersistence.java` | Persistance en mémoire, réutilisée par les tests des modules qui référencent BlogPost |
 | infrastructure | `adapter/BlogPostEntity.java` | Entité JPA (hérite de `AuditableEntity` : `created_at`, `updated_at`) |
 | infrastructure | `adapter/BlogPostSpringDataRepository.java` | Repository Spring Data (package-private) |
 | infrastructure | `adapter/BlogPostJpaAdapter.java` | Adaptateur — étend `JpaCrudAdapter`, implémente le port SPI |
 | application | `controller/BlogPostRequest.java` `BlogPostResponse.java` | Contrat JSON, validation (`@NotBlank` / `@NotNull`), champs documentés (`@param`) |
 | application | `controller/BlogPostController.java` | La ressource `/blog-posts` : 5 méthodes, une par endpoint, avec leur Javadoc et leurs `throws` (= la doc `/docs`) |
+| application | `controller/BlogPostIncludes.java` | Rend les réponses avec les relations demandées (`?include=`), chargées en lot |
+| application | `controller/BlogPost<Relation>Relation.java` | Un par référence (`author:User` → `BlogPostAuthorRelation`) : `?include=author` |
 | launcher | `BlogPostConfiguration.java` | `@Bean BlogPostServicePort` : le service reçoit ses ports SPI |
 | launcher (test) | `BlogPostCrudTest.java` | Test fonctionnel HTTP : cycle de vie complet (ligne conservée après suppression), 400, 404 (+ 422 et référence vers un supprimé) |
 | launcher (resources) | `db/migration/V<horodatage>__create_blog_posts.sql` | La table, ses clés étrangères et leurs index — valable sur toutes les bases (`${uuid}`, `${instant}`… : voir [OUTILS.md §9](OUTILS.md#9-migrations-sql-flyway)) |
@@ -59,42 +66,79 @@ Le package racine est détecté automatiquement (celui de la classe `@SpringBoot
 | Méthode | Route | operationId | Succès | Erreurs |
 | --- | --- | --- | --- | --- |
 | POST | `/blog-posts` | `createBlogPost` | `201` + `Location` + corps | `400` validation, `422` référence inconnue |
-| GET | `/blog-posts?page=0&size=20` | `listBlogPosts` | `200` page (`items`, `page`, `size`, `totalElements`, `totalPages`) | — |
-| GET | `/blog-posts/{id}` | `getBlogPost` | `200` | `404` |
+| GET | `/blog-posts?page=0&size=20&include=…` | `listBlogPosts` | `200` page (`items`, `page`, `size`, `totalElements`, `totalPages`) | `400` include inconnu |
+| GET | `/blog-posts/{id}?include=…` | `getBlogPost` | `200` | `400`, `404` |
 | PUT | `/blog-posts/{id}` | `updateBlogPost` | `200` (remplacement complet) | `400`, `404`, `422` |
-| DELETE | `/blog-posts/{id}` | `deleteBlogPost` | `204` (suppression logique) | `404` |
+| DELETE | `/blog-posts/{id}` | `deleteBlogPost` | `204` (suppression logique) | `404`, `409` (relation `restrict`) |
 
 Toutes les erreurs sont au format `application/problem+json` (voir [OUTILS.md](OUTILS.md#1-erreurs--exceptions-métier-et-controller-advice)).
 
 ## Relations entre modèles
 
+Règle de fond ([ADR-0012](adr/0012-relations-entre-modeles.md)) : le **domaine ne manipule que des identifiants**
+(`authorId`), jamais d'objet ni de `@ManyToOne` entre fonctionnalités. Les relations se chargent **en lot** par les
+ports API, et s'assemblent dans la réponse JSON :
+
+- **preload** : `GET /posts?include=author,comments.author` (3 niveaux au plus). Une requête par relation pour
+  toute la page, jamais une par élément (pas de N+1). Une relation déclarée `--preload` est toujours incluse
+  (« prévue par le DTO »). Nom inconnu → `400` avec la liste des relations disponibles ;
+- **lazy** : chaque relation a sa sous-ressource paginée, `GET /users/{id}/posts`, chargée seulement si on l'appelle.
+
+| Relation | Déclaration | Ce que ça donne |
+| --- | --- | --- |
+| **belongsTo** | un champ du modèle, à sa création : `author:User`, `parent:Category:optional` | colonne `author_id` + clé étrangère + index ; `?include=author` |
+| **hasMany** | `relation:add User hasMany Post` (Post doit référencer User) | `?include=posts`, `GET /users/{id}/posts` |
+| **hasOne** | `relation:add User hasOne Profile` (Profile doit référencer User) | `?include=profile`, `GET /users/{id}/profile` (404 s'il n'y en a pas) |
+| **belongsToMany** | `relation:add Post belongsToMany Tag` | table de liaison `post_tags`, `?include=tags`, `GET /posts/{id}/tags`, `PUT` / `DELETE /posts/{id}/tags/{tagId}` |
+| **hasManyThrough** | `relation:add Country hasManyThrough Post --through=User` (User → Country, Post → User) | `?include=posts`, `GET /countries/{id}/posts` |
+
 ```bash
-./hexa module:create User name:String
-./hexa module:create Category label:String
-./hexa module:create Post title:String author:User category:Category
+./hexa module:create User name:String country:Country:optional
+./hexa module:create Post title:String author:User
+./hexa relation:add User hasMany Post --on-delete=cascade --preload
+./hexa relation:add Post belongsToMany Tag
+./hexa relation:add Category hasMany Category --fk=parent --as=children     # auto-référence
+./hexa relation:remove User posts
 ```
 
-`author:User` produit un champ **`authorId`** (`UUID`) : un modèle en référence un autre **par son identifiant**,
-jamais par objet. Chaque module reste indépendant (pas de chargement en cascade, pas de `@ManyToOne` qui
-traverse les frontières entre fonctionnalités).
+| Option | Rôle |
+| --- | --- |
+| `--as=<nom>` | Nom de la relation (`?include=`, champ JSON, chemin). Par défaut : `posts`, `profile`, `tags` |
+| `--fk=<champ>` | Le champ de B qui référence A, s'il y en a plusieurs (`Message sender:User recipient:User` → `--fk=sender`). hasManyThrough : le champ de B vers C |
+| `--through=<C>` `--through-fk=<champ>` | hasManyThrough : le modèle intermédiaire, et son champ vers A |
+| `--on-delete=keep\|cascade\|restrict` | hasMany / hasOne : à la suppression de A, ses B gardent leur référence (défaut), sont supprimés aussi (récursivement), ou la suppression est refusée (`409`) tant qu'il en reste. Appliqué dans **une** transaction |
+| `--preload` | Toujours incluse dans les réponses de A |
+
+**Ce que `relation:add` écrit** : surtout des fichiers nouveaux, nommés `<A><Nom>…`. Le composant
+`<A><Nom>Relation` (preload), le contrôleur `<A><Nom>Controller` (sous-ressource), le test fonctionnel
+`<A><Nom>RelationTest`, et selon le cas la règle de suppression `<A><Nom>Configuration`, ou, pour belongsToMany,
+le port, le service, l'adaptateur, la migration de la table de liaison et leurs tests. Dans le code existant, il
+ne touche qu'à :
+
+- `<A>Response`, entre repères `hexa:begin relation-<nom>` : le champ typé, documenté dans `/docs`, absent du JSON
+  s'il n'est pas inclus ;
+- la doc du paramètre `include` du contrôleur de A ;
+- avec `cascade` / `restrict` : le test « un A supprimé reste référencé » de B, désactivé (il ne vaut plus).
+
+`relation:remove` défait exactement cela (refusé si du code ajouté à la main utilise encore la relation). Une
+relation belongsTo part avec son champ.
+
+Ce qui est généré pour une référence `author:User` :
 
 | Couche | Ce que la référence produit |
 | --- | --- |
-| Domaine | `PostService` reçoit `UserPersistencePort` ; `create` / `update` refusent un `authorId` inconnu → `BusinessRuleException` (**422**) |
-| SQL | `"author_id" UUID NOT NULL REFERENCES "users" ("id")` + un index sur `author_id` |
-| Suppression | Supprimer un `User` référencé par un `Post` est permis (suppression logique) : le `Post` garde son `authorId`, mais aucun nouveau `Post` ne peut viser ce `User` (**422**) |
-| Tests | Unitaire : refus d'une référence inconnue. Fonctionnel : 422 sur référence inconnue, référence conservée puis refusée après suppression du parent |
+| Domaine | `PostService` reçoit `UserPersistencePort` ; `create` / `update` refusent un `authorId` inconnu → `BusinessRuleException` (**422**). `listByAuthor(ids)` et `listByAuthor(ids, page)` servent l'autre côté (`User hasMany Post`) |
+| SQL | `"author_id" UUID NOT NULL REFERENCES "users" ("id")` + un index sur `author_id` (sans `NOT NULL` si facultative) |
+| Application | `PostAuthorRelation` : `?include=author` ; `PostResponse.author` |
+| Suppression | Un `User` supprimé (logiquement) reste référencé par ses `Post`, sauf règle `--on-delete` ; aucun nouveau `Post` ne peut le viser (**422**) |
+| Tests | Unitaire : référence inconnue refusée, `listByAuthor`. Fonctionnel : 422, référence conservée après suppression, `?include=author` |
 
 Contraintes :
 
-- le modèle référencé doit **déjà avoir été généré** (le générateur lit sa table dans son entité, et le test
-  fonctionnel utilise son `UserCrudTest.createOne(...)` pour créer un `User` réel) ;
-- pas d'**auto-référence** (`parent:Category` dans `Category`) : une colonne obligatoire vers sa propre table
-  empêche de créer la première ligne. À écrire à la main avec un champ optionnel.
-
-Lister les posts d'un auteur (`GET /posts?authorId=…`) : ajouter `Page<Post> findByAuthorId(UUID, PageQuery)` au
-port SPI, son implémentation dans `PostJpaAdapter` (méthode Spring Data `findByAuthorId(UUID, Pageable)`), une
-méthode `listByAuthor` sur `PostServicePort` + `PostService`, et une méthode du contrôleur.
+- le modèle référencé doit **déjà avoir été généré** ; une auto-référence (`parent:Category`) est forcément
+  facultative, sinon la première ligne ne pourrait jamais être créée ;
+- belongsToMany d'un modèle vers lui-même (abonnés…) : table de liaison à écrire à la main ;
+- un module généré avant les relations (sans `<M>Includes`) ne peut pas en recevoir : le regénérer.
 
 ## Supprimer un module
 
@@ -134,8 +178,12 @@ les fichiers comme du code écrit à la main. Les ajustements les plus courants 
 
 - **Update/Delete non transactionnels** : « existe ? puis enregistre » fait deux appels. Sans conséquence pour
   un CRUD simple ; voir [OUTILS.md › Transactions](OUTILS.md#transactions) pour un service qui écrit plusieurs fois.
-- **Référencer un module écrit à la main** : son test fonctionnel doit exposer `public static final String PATH`
-  et `public static String createOne(FunctionalTest api)`, comme les tests générés.
+- **Référencer un module écrit à la main** : son test fonctionnel doit exposer `public static final String PATH`,
+  `createOne(FunctionalTest api)` et `createOne(FunctionalTest api, String field, String value)`, et son
+  domaine un `fake/InMemory<M>Persistence`, comme les modules générés. Ses suppressions ne passent par les règles
+  `--on-delete` que s'il appelle `DeletionRulesPort`.
+- **Preload d'un hasMany** : tous les enfants des éléments de la page sont chargés (pas de limite par parent). Pour
+  des milliers d'enfants par parent, préférer la sous-ressource paginée.
 
 ## Maintenance du générateur
 

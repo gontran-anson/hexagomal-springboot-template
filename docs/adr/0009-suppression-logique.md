@@ -14,7 +14,8 @@ Une suppression physique (`DELETE FROM`) perd l'historique et casse les référe
   (Hibernate). Un `delete` devient `UPDATE … SET deleted_at = <maintenant>` ; toute lecture JPA (`findById`,
   `findAll`, `existsById`, requêtes dérivées, JPQL) ajoute `deleted_at IS NULL`. Aucun code dans les adaptateurs.
 - Chaque table a la colonne `"deleted_at" TIMESTAMP(6) WITH TIME ZONE` (le générateur l'écrit).
-- Les références vers un élément supprimé **restent** (la ligne existe, la clé étrangère tient). Une **nouvelle**
+- Les références vers un élément supprimé **restent** (la ligne existe, la clé étrangère tient), sauf règle
+  `--on-delete=cascade|restrict` d'une relation (ADR-0012). Une **nouvelle**
   référence vers lui est refusée : `existsById` répond `false` → 422.
 - Le domaine n'en sait rien : `deleteById` du port SPI garde le même contrat vu de lui (l'élément disparaît).
 

@@ -36,8 +36,11 @@ public class Hexa {
 
               init                                  Assistant : transforme ce template en votre projet (questions pas à pas)
               module:create <Modèle> <champ:Type>…  Génère un module CRUD complet   ex. module:create User email:String age:Integer
-                                                    Référence : un type = un modèle existant (author:User). Option --plural=People
+                                                    Référence (belongsTo) : author:User, facultative : parent:Category:optional
               module:remove <Modèle> [--yes]        Retire un module (refusé s'il est encore référencé)
+              relation:add <A> <type> <B> [options]  Relation entre modules : hasMany hasOne belongsToMany hasManyThrough
+                                                    ex. relation:add User hasMany Post --on-delete=cascade
+              relation:remove <A> <nom> [--yes]     Retire une relation ajoutée par relation:add
               feature:list                          Les outils disponibles (cache, verrous, messages, stockage) et ceux installés
               feature:add <outil>…                  Ajoute un outil : code, dépendances, configuration   ex. feature:add cache storage
               feature:remove <outil>… [--yes]       Retire un outil (refusé si votre code s'en sert encore)
@@ -64,6 +67,8 @@ public class Hexa {
             case "init" -> init();
             case "module:create" -> script("GenerateModule.java", rest);
             case "module:remove" -> script("GenerateModule.java", concat(List.of("--remove"), rest));
+            case "relation:add" -> script("GenerateModule.java", concat(List.of("--relation", "add"), rest));
+            case "relation:remove" -> script("GenerateModule.java", concat(List.of("--relation", "remove"), rest));
             case "feature:list" -> listFeatures();
             case "feature:add" -> addFeatures(rest);
             case "feature:remove" -> removeFeatures(rest);

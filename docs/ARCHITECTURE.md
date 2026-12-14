@@ -193,6 +193,11 @@ l'opération, `@param`, `@return`, et chaque erreur métier déclarée (`throws 
 **Suppression logique** : `delete` remplit `deleted_at`, la ligne reste et les lectures JPA l'ignorent.
 → [OUTILS.md §3](OUTILS.md#3-crud--crudpersistenceport-et-jpacrudadapter), [ADR-0009](adr/0009-suppression-logique.md)
 
+**Relations par identifiants** : un modèle référence un autre par son `xxxId`, jamais par objet. Les relations
+(hasMany, belongsToMany…) se chargent en lot par les ports API et s'assemblent dans la réponse (`?include=`), ou
+se lisent en sous-ressource ; une suppression applique les règles des relations par `DeletionRulesPort`.
+→ [GENERATEUR.md › Relations](GENERATEUR.md#relations-entre-modèles), [ADR-0012](adr/0012-relations-entre-modeles.md)
+
 ### Adaptateur — `infrastructure/…/adapter/`
 
 Implémente un port SPI avec une technologie : JPA, disque, S3, Redis, RabbitMQ, client HTTP… C'est le seul

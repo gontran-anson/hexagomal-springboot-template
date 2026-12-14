@@ -30,11 +30,15 @@ echo "→ Modules de test"
 java scripts/GenerateModule.java Sample label:String count:Integer visits:Long active:Boolean amount:BigDecimal \
     score:Double day:LocalDate seenAt:Instant ext:UUID > /dev/null
 java scripts/GenerateModule.java Tag name:String sample:Sample > /dev/null
+java scripts/GenerateModule.java Label name:String parent:Label:optional > /dev/null
+# Relations : table de liaison (clé composée) et requêtes en lot, vérifiées sur chaque base.
+java scripts/GenerateModule.java --relation add Sample hasMany Tag --on-delete=cascade > /dev/null
+java scripts/GenerateModule.java --relation add Sample belongsToMany Label > /dev/null
 
 for db in $DATABASES; do
   echo "→ Base $db"
   hexa db:use "$db"
-  tests='*CrudTest'
+  tests='*CrudTest,*RelationTest'
   [ "$db" != h2 ] && tests="DatabaseSchemaTest,$tests"
   [ "$DOCKER" = 0 ] && [ "$db" != h2 ] && [ "$db" != sqlite ] && { echo "   (ignorée : Docker absent)"; continue; }
   mvn_or_fail "db-$db" -pl launcher -am test -Dtest="$tests" -Dsurefire.failIfNoSpecifiedTests=false
@@ -49,7 +53,10 @@ hexa feature:add auth-keycloak
 mvn_or_fail keycloak verify
 
 echo "→ Retour au socle"
+java scripts/GenerateModule.java --relation remove Sample tags --yes > /dev/null
+java scripts/GenerateModule.java --relation remove Sample labels --yes > /dev/null
 java scripts/GenerateModule.java --remove Tag --yes > /dev/null
+java scripts/GenerateModule.java --remove Label --yes > /dev/null
 java scripts/GenerateModule.java --remove Sample --yes > /dev/null
 hexa feature:remove auth-keycloak storage cache lock messaging mail --yes
 # Les migrations des outils restent (déjà appliquées ailleurs, peut-être) : on les retire ici, à la main.

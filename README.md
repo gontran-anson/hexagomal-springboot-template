@@ -76,6 +76,7 @@ Une seule entrée pour tout, `./hexa` (sans argument : la liste) :
 ```bash
 ./hexa module:create User firstName:String email:String age:Integer   # → /users, prêt et testé
 ./hexa module:create Post title:String author:User                    # → /posts, référence un User
+./hexa relation:add User hasMany Post --on-delete=cascade              # → ?include=posts, GET /users/{id}/posts
 ./hexa module:remove Post                                             # retire le module
 ./hexa feature:list                                                   # outils disponibles / installés
 ./hexa feature:add storage cache                                      # ajoute des outils (code + pom + yaml + compose)

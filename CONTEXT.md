@@ -27,6 +27,25 @@ Java pur, ports SPI reçus par le constructeur.
 Une classe technique de `infrastructure/…/adapter/` qui **implémente un port SPI** avec une technologie
 (`UserJpaAdapter`, `S3ObjectStorage`, `RedisLock`). Le contrôleur est l'adaptateur **entrant** (module `application`).
 
+**Référence** (belongsTo) :
+Un champ `xxxId` d'un modèle qui désigne un autre modèle (ou lui-même), avec clé étrangère. Le domaine ne manipule
+que l'identifiant, jamais l'objet (ADR-0012).
+_Éviter_ : « association », « jointure ».
+
+**Relation** :
+Un lien navigable entre modèles, déclaré par une référence ou par `./hexa relation:add` : hasMany, hasOne,
+belongsToMany (table de liaison), hasManyThrough. Un composant `Relation<M>` la charge en lot.
+
+**Inclure** (preload) :
+Ajouter une relation à la réponse avec `?include=` : chargée pour toute la liste en une requête.
+_Éviter_ : « eager loading », « fetch join ».
+
+**Sous-ressource** (lazy) :
+La relation lue à part, paginée : `GET /users/{id}/posts`.
+
+**Règle de suppression** :
+Ce que devient ce qui dépend d'un élément supprimé : `keep`, `cascade`, `restrict` (`OnDelete`, `DeletionRulesPort`).
+
 **Outil** :
 Une brique technique optionnelle (stockage, cache, verrous, messages, ou une base de données) rangée dans
 `features/<outil>/`, ajoutée au projet par `./hexa feature:add` (base : `./hexa db:use`) et retirée par `feature:remove`.

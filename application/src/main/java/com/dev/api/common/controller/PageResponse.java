@@ -20,4 +20,9 @@ public record PageResponse<T>(List<T> items, int page, int size, long totalEleme
         return new PageResponse<>(page.items().stream().map(toResponse).toList(),
                 page.page(), page.size(), page.totalElements(), page.totalPages());
     }
+
+    /** Une page dont les éléments sont déjà convertis (avec leurs relations : {@code <M>Includes.render}). */
+    public static <T> PageResponse<T> of(Page<?> page, List<T> items) {
+        return new PageResponse<>(items, page.page(), page.size(), page.totalElements(), page.totalPages());
+    }
 }

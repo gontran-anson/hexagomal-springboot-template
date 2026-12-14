@@ -45,7 +45,11 @@ Lire avant de coder : `docs/ARCHITECTURE.md` (règles + « Ajouter une fonctionn
   (ADR-0005). Ne jamais modifier une migration existante ni repasser `ddl-auto` à autre chose que `validate`.
   SQL valable sur toutes les bases : identifiants `"entre_guillemets"` en minuscules, types `VARCHAR(n)`,
   `NUMERIC(p, s)`, `DATE` ou `${uuid}` `${instant}` `${boolean}` `${double}` `${bigint}` `${integer}`.
-- Une référence entre modèles = un `UUID xxxId` + clé étrangère, jamais un objet ou un `@ManyToOne` entre fonctionnalités.
+- Une référence entre modèles = un `UUID xxxId` + clé étrangère, jamais un objet ou un `@ManyToOne` (ADR-0012).
+  belongsTo = un champ à la création (`author:User`, `parent:Category:optional`) ; hasMany, hasOne, belongsToMany,
+  hasManyThrough → `./hexa relation:add` (preload `?include=`, sous-ressource, `--on-delete=keep|cascade|restrict`),
+  jamais à la main. Une suppression passe par `DeletionRulesPort` ; une relation chargée = en lot, jamais une requête
+  par élément.
 - Toute nouvelle méthode de service a son test unitaire (fakes : `InMemoryCrudPersistence`, `InMemoryObjectStorage` avec l'outil storage, pas de mocks) ;
   tout nouvel endpoint son test fonctionnel (`extends FunctionalTest`).
 - `./mvnw verify` doit passer (inclut `ArchitectureTest`). Si une règle ArchUnit casse, corriger le code, pas la règle.

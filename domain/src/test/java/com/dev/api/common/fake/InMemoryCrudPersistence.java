@@ -18,6 +18,7 @@ import java.util.function.Function;
 public class InMemoryCrudPersistence<T, ID> implements CrudPersistencePort<T, ID> {
 
     private final Map<ID, T> store = new LinkedHashMap<>();
+    private final java.util.Set<ID> known = new java.util.HashSet<>();
     private final Function<T, ID> idOf;
 
     public InMemoryCrudPersistence(Function<T, ID> idOf) {
@@ -37,15 +38,30 @@ public class InMemoryCrudPersistence<T, ID> implements CrudPersistencePort<T, ID
 
     @Override
     public Page<T> findAll(PageQuery query) {
-        List<T> all = new ArrayList<>(store.values());
-        int from = (int) Math.min(query.offset(), all.size());
-        int to = Math.min(from + query.size(), all.size());
-        return new Page<>(all.subList(from, to), query.page(), query.size(), all.size());
+        return page(stored(), query);
+    }
+
+    /** Tout le contenu, dans l'ordre d'insertion : base des requêtes d'une sous-classe ({@code findByAuthorIdIn}…). */
+    protected List<T> stored() {
+        return new ArrayList<>(store.values());
+    }
+
+    /** La page {@code query} de {@code items}. */
+    public static <T> Page<T> page(List<T> items, PageQuery query) {
+        int from = (int) Math.min(query.offset(), items.size());
+        int to = Math.min(from + query.size(), items.size());
+        return new Page<>(items.subList(from, to), query.page(), query.size(), items.size());
     }
 
     @Override
     public boolean existsById(ID id) {
-        return store.containsKey(id);
+        return store.containsKey(id) || known.contains(id);
+    }
+
+    /** {@code id} existe aussi (sans contenu) : une référence valide pour les tests d'un autre module. */
+    public InMemoryCrudPersistence<T, ID> knowing(ID id) {
+        known.add(id);
+        return this;
     }
 
     @Override

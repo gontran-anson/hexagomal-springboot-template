@@ -27,8 +27,9 @@ curl -i http://localhost:8080/health
 | Montants | Nombres décimaux JSON (`9.99`), jamais de flottant arrondi côté serveur |
 | Création | `POST` → `201 Created`, URL de la ressource dans l'en-tête `Location` |
 | Modification | `PUT` = remplacement **complet** : tous les champs obligatoires sont renvoyés |
-| Suppression | `DELETE` → `204 No Content`. La ressource disparaît de l'API ; les données qui la citaient gardent son identifiant, mais on ne peut plus la citer à nouveau (`422`) |
+| Suppression | `DELETE` → `204 No Content`. La ressource disparaît de l'API ; les données qui la citaient gardent son identifiant, mais on ne peut plus la citer à nouveau (`422`). Selon la relation, ce qui en dépend est supprimé aussi, ou la suppression est refusée (`409`) tant qu'il en reste |
 | Champs obligatoires | Marqués *required* dans chaque schéma ; absents ou vides → `400` |
+| Relations | Absentes par défaut : `?include=author,comments.author` les ajoute à la réponse (3 niveaux au plus, nom inconnu → `400`). Chaque relation a aussi sa sous-ressource paginée (`GET /users/{id}/posts`) |
 
 ## Pagination
 
