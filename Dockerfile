@@ -2,7 +2,7 @@
 # Image de production (docs/EXPLOITATION.md) : docker build -t api . && docker run -p 8080:8080 -p 8081:8081 api
 # Java : la même version que <java.version> du pom.xml (et que la CI).
 
-FROM eclipse-temurin:17-jdk AS build
+FROM eclipse-temurin:25-jdk AS build
 WORKDIR /build
 COPY . .
 # Les tests tournent dans la CI, avant : ici, on construit seulement. Le cache garde les dépendances entre deux builds.
@@ -10,7 +10,7 @@ RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q package -DskipTests \
     && cp launcher/target/*.jar app.jar \
     && java -Djarmode=tools -jar app.jar extract --layers --destination layers
 
-FROM eclipse-temurin:17-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN adduser -S -u 1001 app
 WORKDIR /app
 # Une couche par rythme de changement : les dépendances (rarement) avant le code (à chaque version).
