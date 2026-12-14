@@ -48,7 +48,7 @@ plus un par référence :
 | domain | `port/spi/BlogPostPersistencePort.java` | Port SPI de persistance — étend `CrudPersistencePort<BlogPost, UUID>` |
 | domain (test) | `service/BlogPostServiceTest.java` | Tests unitaires, persistance en mémoire |
 | domain (test) | `fake/InMemoryBlogPostPersistence.java` | Persistance en mémoire, réutilisée par les tests des modules qui référencent BlogPost |
-| infrastructure | `adapter/BlogPostEntity.java` | Entité JPA (hérite de `AuditableEntity` : `created_at`, `updated_at`) ; `version` (`@Version`, verrouillage optimiste) |
+| infrastructure | `adapter/BlogPostEntity.java` | Entité JPA (hérite de `AuditableEntity` : `created_at`, `updated_at`, `created_by`, `updated_by`) ; `version` (`@Version`, verrouillage optimiste) |
 | infrastructure | `adapter/BlogPostSpringDataRepository.java` | Repository Spring Data (package-private) |
 | infrastructure | `adapter/BlogPostJpaAdapter.java` | Adaptateur — étend `JpaCrudAdapter`, implémente le port SPI |
 | application | `controller/BlogPostRequest.java` `BlogPostResponse.java` | Contrat JSON, validation (`@NotBlank` / `@NotNull`), champs documentés (`@param`) |

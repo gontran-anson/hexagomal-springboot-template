@@ -875,6 +875,8 @@ public class GenerateModule {
         columns.add("\"version\" ${bigint} NOT NULL");   // verrouillage optimiste (@Version)
         columns.add("\"created_at\" ${instant}");
         columns.add("\"updated_at\" ${instant}");
+        columns.add("\"created_by\" VARCHAR(255)");   // compte auteur (AuditableEntity, rempli si l'outil auth est installé)
+        columns.add("\"updated_by\" VARCHAR(255)");
         columns.add("\"deleted_at\" ${instant}");   // suppression logique (AuditableEntity)
 
         StringBuilder sql = new StringBuilder("-- Module " + model + " (généré). Une migration appliquée ne se modifie plus : en ajouter une nouvelle.\n"

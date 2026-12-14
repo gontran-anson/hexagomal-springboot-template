@@ -25,7 +25,7 @@ class InMemoryMessageBusTest {
         handlers.add(MessageHandler.of("order.*", OrderPlaced.class, wildcard::add));
         handlers.add(MessageHandler.of("user.created", OrderPlaced.class, other::add));
 
-        bus.publish("order.placed", new OrderPlaced("o-1", 42));
+        bus.send("order.placed", "{\"orderId\":\"o-1\",\"amount\":42}");
 
         assertThat(exact).containsExactly(new OrderPlaced("o-1", 42));
         assertThat(wildcard).containsExactly(new OrderPlaced("o-1", 42));
@@ -40,7 +40,7 @@ class InMemoryMessageBusTest {
         }));
         handlers.add(MessageHandler.of("order.placed", OrderPlaced.class, received::add));
 
-        bus.publish("order.placed", new OrderPlaced("o-1", 42));
+        bus.send("order.placed", "{\"orderId\":\"o-1\",\"amount\":42}");
 
         assertThat(received).hasSize(1);
     }

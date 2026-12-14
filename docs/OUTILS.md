@@ -136,7 +136,8 @@ Les références existantes vers elle restent valides ; une nouvelle référence
   `CREATE UNIQUE INDEX "uq_users_email" ON "users" ("email") WHERE "deleted_at" IS NULL;` (impossible sur H2).
 
 **`AuditableEntity`** — superclasse de toute entité : `created_at` / `updated_at` remplis par Hibernate,
-`deleted_at` pour la suppression logique (la table doit avoir les trois colonnes).
+`created_by` / `updated_by` (id du compte connecté, si l'outil auth est installé ; sinon `null`), `deleted_at` pour
+la suppression logique (la table doit avoir les cinq colonnes ; le générateur les ajoute).
 `JpaCrudAdapter` trie par `createdAt, id` : sans ordre explicite, une base peut renvoyer les lignes dans un
 ordre différent d'une page à l'autre (doublons, trous).
 
@@ -304,6 +305,22 @@ locks.withLock("payment:" + id, Duration.ofSeconds(30), Duration.ofSeconds(2), (
   plus tard à l'expiration de son bail.
 - Driver `memory` (défaut) : limité à une instance. Driver `redis` : partagé (`SET NX PX` + script Lua).
 
+### Tâche planifiée exécutée une seule fois sur N instances
+
+`@Scheduled` est actif (`@EnableScheduling` dans `CommonConfiguration`) : chaque instance déclenche la tâche,
+`runOnce` laisse passer la première et ignore les autres.
+
+```java
+@Scheduled(cron = "0 0 3 * * *")
+void purge() {
+    locks.runOnce("job:purge", Duration.ofMinutes(10), service::purgeExpired);
+}
+```
+
+Le verrou n'est **pas rendu** à la fin : il expire après `hold`, ce qui empêche une instance à l'horloge en retard
+de relancer la même échéance. Prendre `hold` plus long que la tâche et plus court que l'intervalle entre deux
+déclenchements. Sur plusieurs instances, il faut le driver `redis`.
+
 ## 8. Messages : `MessagePublisherPort` et `MessageHandler`
 
 > Outil optionnel : `./hexa feature:add messaging`.
@@ -324,11 +341,24 @@ MessageHandler<OrderPlaced> sendOrderConfirmation(NotificationServicePort notifi
 
 - **Sujets** façon RabbitMQ : mots séparés par des points ; dans un handler, `*` = un mot, `#` = zéro ou plus
   (`order.*`, `billing.#`).
-- Le message fait l'aller-retour en JSON (records et types simples).
+- Le message fait l'aller-retour en JSON (records et types simples), au plus 4000 caractères : publier un
+  identifiant et l'essentiel, pas un objet entier.
+
+**Outbox.** `publish` ne contacte pas le broker : il écrit le message dans la table `outbox_messages`, **dans la
+transaction en cours**. Une transaction annulée ne publie donc rien ; une transaction validée publie toujours,
+même si le broker est en panne à ce moment-là. Toutes les `app.messaging.outbox.interval` (défaut `1s`), chaque
+instance envoie les messages en attente par le driver, les plus anciens d'abord, puis les efface. Plusieurs
+instances se partagent la table sans doublon : chaque message est réservé avant l'envoi.
+
+- Livraison **au moins une fois** : une instance arrêtée entre l'envoi et l'effacement renvoie le message.
+  Un handler doit donc supporter un doublon (opération idempotente, ou identifiant déjà traité ignoré).
+- L'ordre n'est garanti que dans un même lot d'une même instance.
+- Avec RabbitMQ, le message n'est effacé qu'après l'accusé du broker (`publisher-confirm-type: simple`).
+  Broker injoignable : l'envoi reprend environ une minute plus tard, sans perte.
 
 | Driver | Comportement |
 | --- | --- |
-| `memory` (défaut) | Livré **tout de suite, dans le même fil**, aux handlers de ce processus. Erreur d'un handler : journalisée. Idéal en dev et en test. |
+| `memory` (défaut) | Livré par l'outbox aux handlers de ce processus (dans la seconde, pas pendant la requête). Erreur d'un handler : journalisée. Idéal en dev et en test. |
 | `rabbitmq` | Exchange *topic* durable `app.messaging.exchange` (défaut `events`). Une file durable par handler : `<groupe>.<sujet>.<nomDuBean>` (groupe = `app.messaging.group`, défaut le nom de l'app). Plusieurs instances du même service se **partagent** la file (chaque message traité une fois) ; un autre service reçoit sa **propre copie**. Exception du handler → message envoyé dans la file `….dlq` (à inspecter ou rejouer depuis la console RabbitMQ). |
 
 ## 9. Migrations SQL (Flyway)

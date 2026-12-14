@@ -681,7 +681,7 @@ public class Hexa {
                 -- Une migration appliquée ne se modifie plus : en ajouter une nouvelle (ADR-0005).
                 -- Valable sur toutes les bases (./hexa db:use) : identifiants entre guillemets, en minuscules ; types communs
                 -- (VARCHAR(n), NUMERIC(p, s), DATE) ou ${uuid} ${instant} ${boolean} ${double} ${bigint} ${integer}.
-                -- Nouvelle table : "created_at", "updated_at", "deleted_at" ${instant} (ADR-0009).
+                -- Nouvelle table : "created_at", "updated_at", "deleted_at" ${instant} et "created_by", "updated_by" VARCHAR(255) (ADR-0009).
 
                 """);
         System.out.println("  + " + ROOT.relativize(file));
@@ -712,6 +712,8 @@ public class Hexa {
         if (source.contains("extends AuditableEntity")) {
             columns.put("createdAt", "created_at");
             columns.put("updatedAt", "updated_at");
+            columns.put("createdBy", "created_by");
+            columns.put("updatedBy", "updated_by");
             columns.put("deletedAt", "deleted_at");
         }
         Matcher c = Pattern.compile("@Column\\(name = \"([^\"]+)\"[^)]*\\)\\s*private \\S+ (\\w+);").matcher(source);

@@ -3,6 +3,7 @@ package com.dev.api.common;
 import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 import org.springframework.jdbc.support.JdbcUtils;
 import org.springframework.jdbc.support.MetaDataAccessException;
 
@@ -18,8 +19,12 @@ import java.util.Map;
  * CREATE TABLE "users" ("id" ${uuid} PRIMARY KEY, "email" VARCHAR(255) NOT NULL, "created_at" ${instant});
  * </pre>
  * Le reste (VARCHAR(n), NUMERIC(p, s), DATE, identifiants entre guillemets) est déjà commun à toutes les bases.
+ *
+ * {@code @EnableJpaAuditing} : remplit {@code created_by} / {@code updated_by} (AuditableEntity) avec le bean
+ * {@code AuditorAware} de l'outil auth, s'il est installé.
  */
 @Configuration
+@EnableJpaAuditing
 public class DatabaseConfiguration {
 
     /** Nom renvoyé par le pilote JDBC → types SQL. Ce sont ceux qu'Hibernate valide au démarrage (ddl-auto: validate). */

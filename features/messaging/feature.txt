@@ -1,5 +1,5 @@
 description: Messages (MessagePublisherPort, MessageHandler) : en mémoire ou RabbitMQ, avec file d'erreurs.
-next: Driver : app.messaging.driver (memory | rabbitmq). Publier : MessagePublisherPort ; recevoir : un @Bean MessageHandler. Doc : docs/OUTILS.md, §8.
+next: Driver : app.messaging.driver (memory | rabbitmq). Publier : MessagePublisherPort (outbox, dans la transaction) ; recevoir : un @Bean MessageHandler. Doc : docs/OUTILS.md, §8.
 @@ infrastructure/pom.xml dependencies
 		<!-- Messagerie (app.messaging.driver = rabbitmq) -->
 		<dependency>
@@ -19,10 +19,13 @@ next: Driver : app.messaging.driver (memory | rabbitmq). Publier : MessagePublis
     port: 5672
     username: guest
     password: guest
+    publisher-confirm-type: simple   # l'outbox attend l'accusé du broker avant d'effacer un message
 @@ launcher/src/main/resources/application.yaml app
   messaging:
     driver: memory           # memory (synchrone, même processus) | rabbitmq
     exchange: events         # exchange topic partagé par les services
+    outbox:
+      interval: 1s           # délai entre deux envois des messages en attente (table outbox_messages)
 @@ compose.dev.yaml services
   rabbitmq:
     image: rabbitmq:4-management-alpine

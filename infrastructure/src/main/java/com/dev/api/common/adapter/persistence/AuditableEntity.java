@@ -1,17 +1,25 @@
 package com.dev.api.common.adapter.persistence;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.MappedSuperclass;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.SoftDelete;
 import org.hibernate.annotations.SoftDeleteType;
 import org.hibernate.annotations.UpdateTimestamp;
+import org.springframework.data.annotation.CreatedBy;
+import org.springframework.data.annotation.LastModifiedBy;
+import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.Instant;
 
 /**
  * Base de toute entité JPA : dates de création et de modification, remplies par Hibernate.
  * {@code createdAt} sert aussi d'ordre stable à la pagination ({@link JpaCrudAdapter}).
+ *
+ * Auteurs ({@code created_by}, {@code updated_by}) : l'identifiant du compte connecté, fourni par le bean
+ * {@code AuditorAware} de l'outil auth (Spring Data, {@code @EnableJpaAuditing}). Sans compte (pas d'outil auth,
+ * tâche planifiée, message reçu) : {@code null}.
  *
  * Suppression logique (ADR-0009) : un {@code delete} remplit {@code deleted_at} au lieu d'effacer la ligne, et
  * toute lecture JPA (findById, findAll, existsById, requêtes dérivées, JPQL) ignore les lignes supprimées.
@@ -20,6 +28,7 @@ import java.time.Instant;
  */
 @MappedSuperclass
 @SoftDelete(strategy = SoftDeleteType.TIMESTAMP, columnName = "deleted_at")
+@EntityListeners(AuditingEntityListener.class)
 public abstract class AuditableEntity {
 
     @CreationTimestamp
@@ -30,11 +39,27 @@ public abstract class AuditableEntity {
     @Column(name = "updated_at")
     private Instant updatedAt;
 
+    @CreatedBy
+    @Column(name = "created_by", updatable = false)
+    private String createdBy;
+
+    @LastModifiedBy
+    @Column(name = "updated_by")
+    private String updatedBy;
+
     public Instant getCreatedAt() {
         return createdAt;
     }
 
     public Instant getUpdatedAt() {
         return updatedAt;
+    }
+
+    public String getCreatedBy() {
+        return createdBy;
+    }
+
+    public String getUpdatedBy() {
+        return updatedBy;
     }
 }

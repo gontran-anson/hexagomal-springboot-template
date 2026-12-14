@@ -35,6 +35,16 @@ abstract class LockContractTest {
     }
 
     @Test
+    void run_once_skips_the_other_instances_until_the_hold_expires() {
+        var runs = new java.util.concurrent.atomic.AtomicInteger();
+
+        assertThat(lock().runOnce("job:purge", Duration.ofSeconds(10), runs::incrementAndGet)).isTrue();
+        assertThat(lock().runOnce("job:purge", Duration.ofSeconds(10), runs::incrementAndGet)).isFalse();
+
+        assertThat(runs).hasValue(1);
+    }
+
+    @Test
     void different_keys_do_not_block_each_other() {
         var result = lock().tryWithLock("a", Duration.ofSeconds(10),
                 () -> lock().tryWithLock("b", Duration.ofSeconds(10), () -> "b"));

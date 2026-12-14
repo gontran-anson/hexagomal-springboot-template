@@ -15,14 +15,22 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.Collection;
 import java.util.Map;
 
-/** Choix du {@link MessagePublisherPort} : {@code app.messaging.driver} = {@code memory} (défaut) | {@code rabbitmq}. */
+/**
+ * {@link MessagePublisherPort} = l'{@link Outbox}, quel que soit le driver ; le driver ({@code app.messaging.driver} =
+ * {@code memory} (défaut) | {@code rabbitmq}) choisit seulement le {@link MessageSender} qui livre ensuite.
+ */
 @Configuration
 public class MessagingConfiguration {
 
     @Bean
+    MessagePublisherPort outbox(OutboxSpringDataRepository messages, MessageSender sender, JsonMapper json) {
+        return new Outbox(messages, sender, json);
+    }
+
+    @Bean
     @ConditionalOnProperty(name = "app.messaging.driver", havingValue = "memory", matchIfMissing = true)
     @SuppressWarnings({"rawtypes", "unchecked"})
-    MessagePublisherPort memoryMessageBus(ListableBeanFactory beans, JsonMapper json) {
+    MessageSender memoryMessageBus(ListableBeanFactory beans, JsonMapper json) {
         return new InMemoryMessageBus(() -> (Collection) beans.getBeansOfType(MessageHandler.class).values(), json);
     }
 
@@ -31,9 +39,8 @@ public class MessagingConfiguration {
     static class Rabbit {
 
         @Bean
-        MessagePublisherPort rabbitMessagePublisher(RabbitTemplate rabbit, JsonMapper json,
-                                                    @Value("${app.messaging.exchange:events}") String exchange) {
-            return new RabbitMessagePublisher(rabbit, json, exchange);
+        MessageSender rabbitMessageSender(RabbitTemplate rabbit, @Value("${app.messaging.exchange:events}") String exchange) {
+            return new RabbitMessageSender(rabbit, exchange);
         }
 
         @Bean

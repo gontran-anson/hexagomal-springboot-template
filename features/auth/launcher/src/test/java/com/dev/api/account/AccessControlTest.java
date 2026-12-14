@@ -3,6 +3,8 @@ package com.dev.api.account;
 import com.dev.api.FunctionalTest;
 import com.dev.api.auth.TestAuthentication;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.JsonNode;
 
 import java.util.UUID;
@@ -11,6 +13,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** Comptes, profils, rôles et contrôle d'accès, en HTTP sur l'application réelle (quel que soit le fournisseur). */
 class AccessControlTest extends FunctionalTest {
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     private static String email() {
         return "user-" + UUID.randomUUID() + "@example.com";
@@ -96,6 +101,17 @@ class AccessControlTest extends FunctionalTest {
         as(TestAuthentication.adminToken(this));
         assertThat(send("DELETE", "/profiles/" + code, null).status()).isEqualTo(204);
         assertThat(as(userToken).get("/accounts").status()).isEqualTo(403);
+    }
+
+    @Test
+    void a_write_records_its_author() throws Exception {
+        String admin = get("/me").body().get("id").asString();
+        String code = "p" + UUID.randomUUID().toString().substring(0, 8);
+        send("POST", "/profiles", """
+                {"code": "%s", "name": "Auteur", "roles": []}""".formatted(code));
+
+        assertThat(jdbc.queryForMap("SELECT \"created_by\", \"updated_by\" FROM \"profiles\" WHERE \"code\" = ?", code))
+                .containsEntry("created_by", admin).containsEntry("updated_by", admin);
     }
 
     @Test

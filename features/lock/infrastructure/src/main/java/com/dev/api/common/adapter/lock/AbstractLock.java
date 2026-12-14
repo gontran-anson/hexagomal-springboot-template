@@ -55,6 +55,13 @@ abstract class AbstractLock implements LockPort {
     }
 
     @Override
+    public boolean runOnce(String key, Duration hold, Runnable work) {
+        if (!acquire(key, UUID.randomUUID().toString(), hold)) return false;
+        work.run();
+        return true;
+    }
+
+    @Override
     public <T> T withLock(String key, Duration lease, Duration wait, Supplier<T> work) {
         String token = UUID.randomUUID().toString();
         long deadline = System.nanoTime() + wait.toNanos();

@@ -12,6 +12,8 @@ CREATE TABLE "credentials" (
     "recovery_codes" VARCHAR(1000),
     "created_at" ${instant},
     "updated_at" ${instant},
+    "created_by" VARCHAR(255),
+    "updated_by" VARCHAR(255),
     "deleted_at" ${instant}
 );
 
@@ -27,6 +29,8 @@ CREATE TABLE "auth_sessions" (
     "user_agent" VARCHAR(255),
     "created_at" ${instant},
     "updated_at" ${instant},
+    "created_by" VARCHAR(255),
+    "updated_by" VARCHAR(255),
     "deleted_at" ${instant}
 );
 CREATE INDEX "auth_sessions_refresh_idx" ON "auth_sessions" ("refresh_hash");
@@ -41,6 +45,8 @@ CREATE TABLE "one_time_tokens" (
     "expires_at" ${instant} NOT NULL,
     "created_at" ${instant},
     "updated_at" ${instant},
+    "created_by" VARCHAR(255),
+    "updated_by" VARCHAR(255),
     "deleted_at" ${instant}
 );
 CREATE INDEX "one_time_tokens_hash_idx" ON "one_time_tokens" ("token_hash");

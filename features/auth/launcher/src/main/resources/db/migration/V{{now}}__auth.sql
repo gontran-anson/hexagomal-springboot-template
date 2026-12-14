@@ -8,6 +8,8 @@ CREATE TABLE "roles" (
     "description" VARCHAR(255),
     "created_at" ${instant},
     "updated_at" ${instant},
+    "created_by" VARCHAR(255),
+    "updated_by" VARCHAR(255),
     "deleted_at" ${instant}
 );
 
@@ -16,6 +18,8 @@ CREATE TABLE "profiles" (
     "name" VARCHAR(255) NOT NULL,
     "created_at" ${instant},
     "updated_at" ${instant},
+    "created_by" VARCHAR(255),
+    "updated_by" VARCHAR(255),
     "deleted_at" ${instant}
 );
 
@@ -34,6 +38,8 @@ CREATE TABLE "accounts" (
     "email_verified" ${boolean} NOT NULL,
     "created_at" ${instant},
     "updated_at" ${instant},
+    "created_by" VARCHAR(255),
+    "updated_by" VARCHAR(255),
     "deleted_at" ${instant}
 );
 -- E-mail unique parmi les comptes non supprimés : vérifié par AccountService (un index partiel n'existe pas partout).

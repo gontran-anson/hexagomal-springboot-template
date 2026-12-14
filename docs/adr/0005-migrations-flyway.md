@@ -16,7 +16,7 @@ sans revue, sans historique, sans retour arrière, et sans jamais supprimer ni r
   **refuse de démarrer** sinon. Une migration oubliée casse les tests fonctionnels, pas la production.
 - Les migrations sont écrites une fois pour toutes les bases : identifiants entre guillemets et en minuscules,
   types variables `${uuid}`, `${instant}`… remplis selon la base ([ADR-0010](0010-outils-optionnels-et-bases-interchangeables.md)).
-- Le générateur écrit la migration de chaque module (table, colonnes `created_at`/`updated_at`/`deleted_at`,
+- Le générateur écrit la migration de chaque module (table, colonnes `created_at`/`updated_at`/`created_by`/`updated_by`/`deleted_at`,
   clés étrangères, index des clés étrangères).
 - Une migration appliquée ne se modifie jamais ; on en ajoute une nouvelle.
 

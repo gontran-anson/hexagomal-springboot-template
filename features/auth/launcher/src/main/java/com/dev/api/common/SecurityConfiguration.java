@@ -2,6 +2,7 @@ package com.dev.api.common;
 
 import com.dev.api.auth.controller.AuthCookies;
 import com.dev.api.auth.controller.TokenAuthenticationFilter;
+import com.dev.api.auth.model.AuthenticatedAccount;
 import com.dev.api.auth.port.api.AuthenticationServicePort;
 import com.dev.api.common.exception.ForbiddenException;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
@@ -19,6 +20,7 @@ import org.springframework.core.Ordered;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
+import org.springframework.data.domain.AuditorAware;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -29,6 +31,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -42,6 +45,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -108,6 +112,13 @@ public class SecurityConfiguration {
             http.csrf(AbstractHttpConfigurer::disable);                    // jeton en en-tête : pas de CSRF possible
         }
         return http.build();
+    }
+
+    /** Auteur des écritures ({@code created_by}, {@code updated_by} d'AuditableEntity) : l'id du compte connecté. */
+    @Bean
+    AuditorAware<String> currentAccount() {
+        return () -> Optional.ofNullable(SecurityContextHolder.getContext().getAuthentication())
+                .map(a -> a.getPrincipal() instanceof AuthenticatedAccount account ? account.id().toString() : null);
     }
 
     /** CSRF : seule une requête qui modifie et que le navigateur authentifie tout seul (cookie) est exposée. */

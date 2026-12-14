@@ -39,32 +39,33 @@ class RabbitMessagingTest {
         if (connections != null) connections.destroy();
     }
 
-    private RabbitMessagePublisher start(Map<String, MessageHandler<?>> handlers) {
+    private RabbitMessageSender start(Map<String, MessageHandler<?>> handlers) {
         connections = new CachingConnectionFactory(RABBIT.getHost(), RABBIT.getAmqpPort());
         connections.setUsername(RABBIT.getAdminUsername());
         connections.setPassword(RABBIT.getAdminPassword());
+        connections.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.SIMPLE);
         consumers = new RabbitMessageConsumers(connections, new RabbitAdmin(connections), json, exchange, "svc", handlers);
         consumers.start();
-        return new RabbitMessagePublisher(new RabbitTemplate(connections), json, exchange);
+        return new RabbitMessageSender(new RabbitTemplate(connections), exchange);
     }
 
     @Test
     void published_message_reaches_the_matching_handler() throws Exception {
         var received = new LinkedBlockingQueue<OrderPlaced>();
-        var publisher = start(Map.of("onOrder", MessageHandler.of("order.*", OrderPlaced.class, received::add)));
+        var sender = start(Map.of("onOrder", MessageHandler.of("order.*", OrderPlaced.class, received::add)));
 
-        publisher.publish("order.placed", new OrderPlaced("o-1", 42));
+        sender.send("order.placed", json.writeValueAsString(new OrderPlaced("o-1", 42)));
 
         assertThat(received.poll(10, TimeUnit.SECONDS)).isEqualTo(new OrderPlaced("o-1", 42));
     }
 
     @Test
     void failing_handler_sends_the_message_to_the_dead_letter_queue() {
-        var publisher = start(Map.of("broken", MessageHandler.of("order.placed", OrderPlaced.class, m -> {
+        var sender = start(Map.of("broken", MessageHandler.of("order.placed", OrderPlaced.class, m -> {
             throw new IllegalStateException("boom");
         })));
 
-        publisher.publish("order.placed", new OrderPlaced("o-2", 7));
+        sender.send("order.placed", json.writeValueAsString(new OrderPlaced("o-2", 7)));
 
         Message dead = new RabbitTemplate(connections).receive("svc.order.placed.broken.dlq", 10_000);
         assertThat(dead).isNotNull();

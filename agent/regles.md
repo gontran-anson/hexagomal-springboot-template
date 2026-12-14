@@ -52,6 +52,9 @@
   `CachePort`, `LockPort`, `MessagePublisherPort` (handlers : `@Bean MessageHandler`), `MailPort`, `TransactionPort`.
   Les clients techniques (S3, Redis, RabbitMQ) restent dans `common/adapter` ; la technologie se choisit par
   `app.<outil>.driver`.
+- `MessagePublisherPort.publish` écrit dans l'outbox, dans la transaction : publier dans la même transaction que
+  la modification qu'il annonce. Livraison au moins une fois : un `MessageHandler` supporte un doublon.
+- Tâche planifiée sur plusieurs instances : `@Scheduled` + `LockPort.runOnce` (driver `redis`).
 
 ## Authentification (si l'outil auth est installé, ADR-0011)
 

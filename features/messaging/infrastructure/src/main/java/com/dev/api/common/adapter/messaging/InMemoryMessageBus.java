@@ -1,7 +1,6 @@
 package com.dev.api.common.adapter.messaging;
 
 import com.dev.api.common.port.api.MessageHandler;
-import com.dev.api.common.port.spi.MessagePublisherPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.json.JsonMapper;
@@ -10,13 +9,13 @@ import java.util.Collection;
 import java.util.function.Supplier;
 
 /**
- * {@link MessagePublisherPort} en mémoire ({@code app.messaging.driver: memory}) : chaque message est livré
- * <b>tout de suite, dans le même fil</b>, aux {@link MessageHandler} dont le sujet correspond.
+ * Envoi en mémoire ({@code app.messaging.driver: memory}) : l'{@link Outbox} livre chaque message, dans son fil,
+ * aux {@link MessageHandler} du même processus dont le sujet correspond.
  *
- * Le message fait l'aller-retour JSON, comme avec RabbitMQ : un message non sérialisable casse ici aussi.
- * Une erreur d'un handler est journalisée, pas propagée à l'émetteur (comme avec RabbitMQ).
+ * Le message est relu depuis son JSON, comme avec RabbitMQ.
+ * Une erreur d'un handler est journalisée, pas retentée (avec RabbitMQ, le message part dans la file {@code .dlq}).
  */
-public final class InMemoryMessageBus implements MessagePublisherPort {
+final class InMemoryMessageBus implements MessageSender {
 
     private static final Logger log = LoggerFactory.getLogger(InMemoryMessageBus.class);
 
@@ -24,14 +23,13 @@ public final class InMemoryMessageBus implements MessagePublisherPort {
     private final JsonMapper json;
 
     /** {@code handlers} est lu à chaque envoi : évite un cycle quand un handler publie lui-même. */
-    public InMemoryMessageBus(Supplier<Collection<MessageHandler<?>>> handlers, JsonMapper json) {
+    InMemoryMessageBus(Supplier<Collection<MessageHandler<?>>> handlers, JsonMapper json) {
         this.handlers = handlers;
         this.json = json;
     }
 
     @Override
-    public void publish(String topic, Object message) {
-        String body = json.writeValueAsString(message);
+    public void send(String topic, String body) {
         for (MessageHandler<?> handler : handlers.get()) {
             if (TopicPattern.matches(handler.topic(), topic)) deliver(handler, topic, body);
         }
