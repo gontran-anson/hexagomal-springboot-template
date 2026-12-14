@@ -44,6 +44,20 @@ GET /users?page=0&size=20
 | `page` | `0` | Numéro de page, à partir de 0 |
 | `size` | `20` | Taille de page, de 1 à 100 (une valeur hors bornes est ramenée dans les bornes) |
 
+Tri et filtres, facultatifs (chaque liste documente les siens) :
+
+```http
+GET /users?sort=-createdAt,email&age=30,31&createdAtFrom=2026-01-01T00:00:00Z
+```
+
+| Paramètre | Règle |
+| --- | --- |
+| `sort` | Champs séparés par des virgules, `-` devant pour décroissant. Sans `sort` : du plus ancien au plus récent. Champ inconnu → `400` |
+| `<champ>` | Égal à l'une des valeurs (séparées par des virgules) |
+| `<champ>From` / `<champ>To` | Bornes incluses (nombres, dates : `2026-01-31`, instants : `2026-01-31T10:00:00Z`) |
+
+Les filtres se combinent (ET).
+
 ```json
 {
   "items": [ … ],

@@ -70,16 +70,27 @@ format [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) (`application/problem+
 méthode `@ExceptionHandler` dans `ApiExceptionHandler`. Ne jamais mapper une exception technique (SQL, I/O) :
 l'adaptateur la traduit d'abord en exception métier si elle a un sens pour le client.
 
-## 2. Pagination
+## 2. Pagination, tri et filtres
 
 ```java
-PageQuery query = PageQuery.of(page, size);           // page ≥ 0, 1 ≤ size ≤ 100 : les valeurs hors bornes sont ramenées
+PageQuery query = PageQuery.of(page, size)            // page ≥ 0, 1 ≤ size ≤ 100 : les valeurs hors bornes sont ramenées
+        .sortedBy(Sorting.parse(sort, SORTABLE))      // ?sort=-createdAt,email ; champ hors SORTABLE → 400
+        .in("status", status)                         // status IN (…) ; null ou vide : pas de filtre
+        .between("createdAt", from, to);              // bornes incluses ; une borne null est ignorée
 Page<User> users = userService.list(query);           // items, page, size, totalElements, totalPages()
 return PageResponse.from(users, UserResponse::from);  // contrat JSON commun à toutes les listes
 ```
 
 `Page` et `PageQuery` sont des types du **domaine** : il ne connaît pas `org.springframework.data.domain.Page`.
 La taille maximale (100) empêche un client de charger une table entière en une requête.
+
+- Un champ est le **nom Java** du modèle (`authorId`, `createdAt`) ; le contrôleur n'accepte que des champs
+  connus (`SORTABLE`, un paramètre par filtre), jamais un nom venu tel quel du client.
+- `JpaCrudAdapter` traduit l'ordre en `Sort` (puis `createdAt`, `id` : pages stables) et les filtres en
+  `Specification` : le repository Spring Data étend aussi `JpaSpecificationExecutor` (le générateur le fait).
+- Le générateur expose, pour chaque champ, un filtre d'égalité (`?email=a,b`) et/ou des bornes
+  (`?ageFrom=18&ageTo=30`), plus `createdAtFrom` / `createdAtTo`. Un filtre fréquent sur une grosse table :
+  `./hexa index:add User email`.
 
 ## 3. CRUD : `CrudPersistencePort` et `JpaCrudAdapter`
 

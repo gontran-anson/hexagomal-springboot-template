@@ -66,7 +66,7 @@ Le package racine est détecté automatiquement (celui de la classe `@SpringBoot
 | Méthode | Route | operationId | Succès | Erreurs |
 | --- | --- | --- | --- | --- |
 | POST | `/blog-posts` | `createBlogPost` | `201` + `Location` + corps | `400` validation, `422` référence inconnue |
-| GET | `/blog-posts?page=0&size=20&include=…` | `listBlogPosts` | `200` page (`items`, `page`, `size`, `totalElements`, `totalPages`) | `400` include inconnu |
+| GET | `/blog-posts?page=0&size=20&sort=-createdAt&title=…&include=…` | `listBlogPosts` | `200` page (`items`, `page`, `size`, `totalElements`, `totalPages`) ; filtres par champ : égalité (`String`, `Boolean`, `UUID`, `Integer`, `Long`, `LocalDate`, références) et bornes `…From` / `…To` (nombres, dates, `createdAt`) | `400` include ou tri inconnu |
 | GET | `/blog-posts/{id}?include=…` | `getBlogPost` | `200` | `400`, `404` |
 | PUT | `/blog-posts/{id}` | `updateBlogPost` | `200` (remplacement complet) | `400`, `404`, `422` |
 | DELETE | `/blog-posts/{id}` | `deleteBlogPost` | `204` (suppression logique) | `404`, `409` (relation `restrict`) |

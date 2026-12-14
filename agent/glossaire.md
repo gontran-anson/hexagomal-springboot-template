@@ -98,7 +98,8 @@ Une dépendance optionnelle n'a pas de sonde : sa panne dégrade l'appel concern
 Temps écoulé depuis le démarrage de la JVM.
 
 **Page** / **PageQuery** :
-Une page de résultats / sa demande (numéro à partir de 0, taille 1–100). Types du domaine, indépendants de Spring Data.
+Une page de résultats / sa demande (numéro à partir de 0, taille 1–100, ordre, filtres `in` / `between`). Types du
+domaine, indépendants de Spring Data.
 
 **Objet** / **clé** (`ObjectStoragePort`) :
 Un fichier stocké (disque ou bucket S3), désigné par une clé relative `dossier/sous-dossier/nom.ext`.

@@ -19,4 +19,17 @@ class PageQueryTest {
         assertThat(new Page<>(List.of(), 0, 10, 21).totalPages()).isEqualTo(3);
         assertThat(new Page<>(List.of(), 0, 10, 0).totalPages()).isZero();
     }
+
+    @Test
+    void empty_filters_are_ignored() {
+        PageQuery query = PageQuery.of(0, 10).in("status", null).in("status", List.of()).between("amount", null, null);
+
+        assertThat(query.filters()).isEmpty();
+    }
+
+    @Test
+    void between_keeps_only_the_given_bounds() {
+        assertThat(PageQuery.of(0, 10).between("age", 18, null).filters())
+                .containsExactly(new PageQuery.Filter("age", PageQuery.Operator.GTE, List.of(18)));
+    }
 }

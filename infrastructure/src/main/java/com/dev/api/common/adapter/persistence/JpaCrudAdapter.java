@@ -4,11 +4,17 @@ import com.dev.api.common.exception.ConflictException;
 import com.dev.api.common.model.Page;
 import com.dev.api.common.model.PageQuery;
 import com.dev.api.common.port.spi.CrudPersistencePort;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Predicate;
 
 import java.util.Collection;
 import java.util.List;
@@ -66,17 +72,38 @@ public abstract class JpaCrudAdapter<M, E extends AuditableEntity, ID> implement
         return ids.isEmpty() ? List.of() : jpa.findAllById(ids).stream().map(this::toModel).toList();
     }
 
+    /** Filtres de {@code query} : le repository Spring Data doit aussi étendre {@link JpaSpecificationExecutor}. */
     @Override
+    @SuppressWarnings("unchecked")
     public Page<M> findAll(PageQuery query) {
-        return page(query, jpa::findAll);
+        if (query.filters().isEmpty()) return page(query, jpa::findAll);
+        if (!(jpa instanceof JpaSpecificationExecutor<?> specifications)) {
+            throw new IllegalStateException(jpa + " : filtres demandés, mais le repository n'étend pas JpaSpecificationExecutor");
+        }
+        return page(query, p -> ((JpaSpecificationExecutor<E>) specifications).findAll(where(query.filters()), p));
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static <E> Specification<E> where(List<PageQuery.Filter> filters) {
+        return (root, criteria, cb) -> cb.and(filters.stream().map(f -> {
+            Expression<Comparable> field = root.get(f.field());
+            Comparable value = (Comparable) f.values().get(0);
+            return switch (f.operator()) {
+                case IN -> field.in(f.values());
+                case GTE -> cb.greaterThanOrEqualTo(field, value);
+                case LTE -> cb.lessThanOrEqualTo(field, value);
+            };
+        }).toArray(Predicate[]::new));
     }
 
     /**
-     * Une page d'une requête Spring Data, dans l'ordre stable de {@link #findAll} :
+     * Une page d'une requête Spring Data, dans l'ordre demandé puis l'ordre stable de {@link #findAll} :
      * {@code page(query, p -> repository.findByAuthorIdIn(ids, p))}.
      */
     protected Page<M> page(PageQuery query, Function<Pageable, org.springframework.data.domain.Page<E>> fetch) {
-        var result = fetch.apply(PageRequest.of(query.page(), query.size(), STABLE_ORDER));
+        Sort sort = Sort.by(query.sort().stream()
+                .map(o -> o.descending() ? Sort.Order.desc(o.field()) : Sort.Order.asc(o.field())).toList()).and(STABLE_ORDER);
+        var result = fetch.apply(PageRequest.of(query.page(), query.size(), sort));
         return new Page<>(result.map(this::toModel).getContent(), query.page(), query.size(), result.getTotalElements());
     }
 

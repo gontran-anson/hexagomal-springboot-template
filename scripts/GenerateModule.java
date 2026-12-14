@@ -6,6 +6,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,7 +59,7 @@ public class GenerateModule {
             "float", "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native", "new",
             "package", "private", "protected", "public", "return", "short", "static", "strictfp", "super", "switch",
             "synchronized", "this", "throw", "throws", "transient", "try", "void", "volatile", "while", "record", "var",
-            "yield", "true", "false", "null", "command", "model", "entity", "request", "page", "size", "createdAt", "updatedAt");
+            "yield", "true", "false", "null", "command", "model", "entity", "request", "page", "size", "sort", "include", "createdAt", "updatedAt");
 
     /**
      * @param ref      le modèle référencé ({@code User}), ou {@code null} pour un champ simple
@@ -282,7 +283,61 @@ public class GenerateModule {
         }
         vars.put("role", role);
         vars.put("includeDoc", includeDoc(refFields.stream().map(Field::relation).toList()));
+        listVars();
         vars.put("bodyArgs", requiredRefs().isEmpty() ? "" : ".formatted(" + join(requiredRefs(), f -> f.ref() + "CrudTest.createOne(api)", ", ") + ")");
+    }
+
+    /** Filtre « égal à l'une des valeurs » : types à égalité exacte. */
+    static final Set<String> IN_TYPES = Set.of("String", "Boolean", "UUID", "Integer", "Long", "LocalDate");
+    /** Filtre par bornes (…From, …To) : types ordonnés. */
+    static final Set<String> RANGE_TYPES = Set.of("Integer", "Long", "BigDecimal", "Double", "LocalDate", "Instant");
+
+    /** La liste : ?sort=, un filtre par champ (égalité ou bornes), et createdAtFrom / createdAtTo. */
+    void listVars() {
+        List<String> params = new ArrayList<>(List.of("@RequestParam(defaultValue = \"0\") int page",
+                "@RequestParam(defaultValue = \"20\") int size", "@RequestParam(required = false) String sort"));
+        List<String> docs = new ArrayList<>();
+        StringBuilder query = new StringBuilder("PageQuery.of(page, size).sortedBy(Sorting.parse(sort, SORTABLE))");
+        List<String[]> filters = new ArrayList<>();   // {nom Java, type, exemple}
+        for (Field f : fields) {
+            String type = f.ref() != null ? "UUID" : f.type();
+            String example = f.ref() != null ? "3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10" : f.t().jsonSample().replace("\"", "");
+            filters.add(new String[]{f.name(), type, example});
+        }
+        filters.add(new String[]{"createdAt", "Instant", "2026-01-31T10:00:00Z"});
+        Set<String> names = new HashSet<>(List.of("page", "size", "sort", "include"));
+        for (String[] f : filters) {
+            String name = f[0], type = f[1], example = f[2];
+            String format = type.equals("LocalDate") ? "@DateTimeFormat(iso = DateTimeFormat.ISO.DATE) "
+                    : type.equals("Instant") ? "@DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) " : "";
+            if (IN_TYPES.contains(type)) {
+                params.add("@RequestParam(required = false) " + format + "List<" + type + "> " + name);
+                docs.add("@param " + name + " filtre : {@code " + name + "} vaut l'une de ces valeurs (séparées par des virgules). Ex. {@code " + example + "}");
+                query.append("\n                .in(\"").append(name).append("\", ").append(name).append(")");
+                if (!names.add(name)) fail("Champ « " + name + " » : nom réservé à la liste.");
+            }
+            if (RANGE_TYPES.contains(type)) {
+                params.add("@RequestParam(required = false) " + format + type + " " + name + "From");
+                params.add("@RequestParam(required = false) " + format + type + " " + name + "To");
+                docs.add("@param " + name + "From filtre : {@code " + name + "} supérieur ou égal à. Ex. {@code " + example + "}");
+                docs.add("@param " + name + "To filtre : {@code " + name + "} inférieur ou égal à. Ex. {@code " + example + "}");
+                query.append("\n                .between(\"").append(name).append("\", ").append(name).append("From, ").append(name).append("To)");
+                for (String n : List.of(name + "From", name + "To")) {
+                    if (!names.add(n)) fail("Champ « " + n + " » : déjà pris par le filtre de liste de « " + name + " » (renommez-le).");
+                }
+            }
+        }
+        params.add("@RequestParam(required = false) String include");
+        List<String> sortable = new ArrayList<>(fields.stream().map(Field::name).toList());
+        sortable.addAll(List.of("createdAt", "updatedAt"));
+        vars.put("listParams", String.join(",\n            ", params));
+        vars.put("listDoc", String.join("\n     * ", docs));
+        vars.put("listQuery", query.toString());
+        vars.put("sortable", join(sortable, n -> "\"" + n + "\"", ", "));
+        vars.put("sortDoc", String.join(", ", sortable));
+        // Test fonctionnel : filtre sur le premier champ à égalité (hors référence), avec sa valeur d'exemple.
+        vars.put("filterParam", fields.stream().filter(f -> f.ref() == null && IN_TYPES.contains(f.type())).findFirst()
+                .map(f -> "&" + f.name() + "=" + f.t().jsonSample().replace("\"", "")).orElse(""));
     }
 
     void run() throws IOException {
@@ -336,7 +391,7 @@ public class GenerateModule {
 
                 Module %s généré (%d fichiers). Endpoints (%sController) :
                   POST   %s                      créer      → 201
-                  GET    %s?page=0&size=20       lister     → 200
+                  GET    %s?sort=-createdAt      lister     → 200 (page, tri, filtres : voir /docs)
                   GET    %s/{id}                 lire       → 200 | 404
                   PUT    %s/{id}                 remplacer  → 200 | 404
                   DELETE %s/{id}                 supprimer  → 204 | 404 (suppression logique)
@@ -710,7 +765,7 @@ public class GenerateModule {
 
                 %s
                 /** Repository Spring Data (généré). Détail technique de l'adaptateur : invisible du domaine. */
-                interface {{M}}SpringDataRepository extends JpaRepository<{{M}}Entity, UUID> {
+                interface {{M}}SpringDataRepository extends JpaRepository<{{M}}Entity, UUID>, JpaSpecificationExecutor<{{M}}Entity> {
                 {{repoFinders}}}
                 """.replace("{{repoFinders}}", join(refFields, f -> """
 
@@ -718,8 +773,10 @@ public class GenerateModule {
 
                     Page<{{M}}Entity> findBy%1$sIn(Collection<UUID> %2$ss, Pageable pageable);
                 """.formatted(capitalize(f.name()), f.name()), "")), imports(false, refFields.isEmpty()
-                ? new String[]{"org.springframework.data.jpa.repository.JpaRepository", "java.util.UUID"}
-                : new String[]{"org.springframework.data.jpa.repository.JpaRepository", "java.util.UUID",
+                ? new String[]{"org.springframework.data.jpa.repository.JpaRepository",
+                "org.springframework.data.jpa.repository.JpaSpecificationExecutor", "java.util.UUID"}
+                : new String[]{"org.springframework.data.jpa.repository.JpaRepository",
+                "org.springframework.data.jpa.repository.JpaSpecificationExecutor", "java.util.UUID",
                 "org.springframework.data.domain.Page", "org.springframework.data.domain.Pageable",
                 "java.util.Collection", "java.util.List"}));
     }
@@ -980,8 +1037,12 @@ public class GenerateModule {
                 "org.springframework.web.bind.annotation.PutMapping", "org.springframework.web.bind.annotation.RequestBody",
                 "org.springframework.web.bind.annotation.RequestMapping", "org.springframework.web.bind.annotation.RequestParam",
                 "org.springframework.web.bind.annotation.ResponseStatus", "org.springframework.web.bind.annotation.RestController",
-                "{{BASE}}.common.controller.Include", "{{BASE}}.common.model.Page", "java.net.URI", "java.util.UUID"));
+                "{{BASE}}.common.controller.Include", "{{BASE}}.common.model.Page", "java.net.URI", "java.util.UUID",
+                "{{BASE}}.common.controller.Sorting", "java.util.Set", "java.time.Instant",
+                "org.springframework.format.annotation.DateTimeFormat"));
         if (refs) extra.add("{{BASE}}.common.exception.BusinessRuleException");
+        if (fields.stream().anyMatch(f -> f.ref() != null || IN_TYPES.contains(f.type()))) extra.add("java.util.List");
+        for (Field f : fields) if (f.ref() == null && RANGE_TYPES.contains(f.type()) && f.t().importName() != null) extra.add(f.t().importName());
         if ("roles".equals(access)) extra.add("org.springframework.security.access.prepost.PreAuthorize");
         return render("""
                 package {{BASE}}.{{pkg}}.controller;
@@ -998,6 +1059,8 @@ public class GenerateModule {
                 @RestController
                 @RequestMapping("/{{path}}")
                 public class {{M}}Controller {
+
+                    private static final Set<String> SORTABLE = Set.of({{sortable}});
 
                     private final {{M}}ServicePort {{ms}};
                     private final {{M}}Includes includes;
@@ -1025,18 +1088,21 @@ public class GenerateModule {
                     /**
                      * Lister les {{Ms}}, page par page.
                      *
-                     * Du plus ancien au plus récent.
+                     * Filtres facultatifs, combinés (ET). Sans {@code sort} : du plus ancien au plus récent. Un filtre ou
+                     * un tri fréquent sur une grosse table mérite un index ({@code ./hexa index:add}).
                      *
                      * @param page    numéro de page, à partir de 0. Ex. {@code 0}
                      * @param size    taille de page, de 1 à 100. Ex. {@code 20}
+                     * @param sort    ordre : champs séparés par des virgules, {@code -} devant pour décroissant ({{sortDoc}}). Ex. {@code -createdAt}
+                     * {{listDoc}}
                      * @param include {{includeDoc}}
                      * @return la page demandée
                      */
                     @GetMapping
-                    {{preRead}}public PageResponse<{{M}}Response> list{{Ms}}(@RequestParam(defaultValue = "0") int page,
-                                                                @RequestParam(defaultValue = "20") int size,
-                                                                @RequestParam(required = false) String include) {
-                        Page<{{M}}> result = {{ms}}.list(PageQuery.of(page, size));
+                    {{preRead}}public PageResponse<{{M}}Response> list{{Ms}}(
+                            {{listParams}}) {
+                        PageQuery query = {{listQuery}};
+                        Page<{{M}}> result = {{ms}}.list(query);
                         return PageResponse.of(result, includes.render(result.items(), Include.parse(include)));
                     }
 
@@ -1241,6 +1307,17 @@ public class GenerateModule {
                         // Suppression logique : la ligne reste en base, datée.
                         assertThat(jdbc.queryForObject("SELECT \\"deleted_at\\" IS NOT NULL FROM \\"{{table}}\\" WHERE \\"id\\" = ?",
                                 Boolean.class, UUID.fromString(id))).isTrue();
+                    }
+
+                    @Test
+                    void the_list_filters_and_sorts() throws Exception {
+                        String id = createOne(this);
+
+                        Reply found = get(PATH + "?size=100&sort=-createdAt&createdAtFrom=2000-01-01T00:00:00Z{{filterParam}}");
+                        assertThat(found.status()).as(found.raw().body()).isEqualTo(200);
+                        assertThat(found.body().get("items").get(0).get("id").asString()).isEqualTo(id);
+                        assertThat(get(PATH + "?createdAtTo=2000-01-01T00:00:00Z").body().get("totalElements").asLong()).isZero();
+                        assertThat(get(PATH + "?sort=unknown").status()).isEqualTo(400);
                     }
 
                     @Test

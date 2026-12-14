@@ -17,7 +17,8 @@
 
 - Un contrôleur par ressource, une méthode par endpoint, nommée verbe + ressource (`createUser`, unique) ; des DTO
   aux noms uniques dans toute l'API (ADR-0003). Chaque méthode appelle un port API, et laisse remonter les erreurs.
-- Listes : `PageQuery` en entrée, `PageResponse` en sortie.
+- Listes : `PageQuery` en entrée (tri `Sorting.parse` sur une liste blanche, filtres `in` / `between`),
+  `PageResponse` en sortie.
 - La Javadoc des contrôleurs et des DTO **est** la doc publique (`/docs`, ADR-0008) : 1re phrase = titre, `@param`
   avec un exemple réaliste (`Ex. {@code …}`), `@return`, et chaque erreur métier en `throws X` + `@throws X <quand>`.
   Notes internes en commentaires `//`. La doc vient de la Javadoc seule (pas d'annotation OpenAPI).
