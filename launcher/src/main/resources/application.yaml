@@ -26,6 +26,31 @@ spring:
       hibernate.globally_quoted_identifiers: true
   # hexa:anchor spring
 
+# Exploitation (docs/EXPLOITATION.md). Port de gestion séparé : jamais exposé publiquement, hors authentification.
+management:
+  server:
+    port: ${MANAGEMENT_PORT:8081}
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true            # /actuator/health/liveness et /readiness (Kubernetes)
+      group:
+        readiness:
+          include: readinessState, db   # base indisponible → plus de trafic, sans redémarrage
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:1.0}   # part des requêtes tracées (0.1 = 10 % en forte charge)
+  otlp:
+    metrics:
+      export:
+        enabled: ${OTLP_METRICS:false}   # métriques poussées en OTLP (sinon : tirées par Prometheus sur /actuator/prometheus)
+  # Envoi des traces (OTLP) : MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT=http://collecteur:4318/v1/traces
+  # Sans elle : traceId / spanId seulement dans les logs et les erreurs.
+
 # Documentation de l'API. La spec est générée depuis les contrôleurs ET leur Javadoc (docs/API-DOC.md).
 springdoc:
   api-docs:

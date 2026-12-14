@@ -49,6 +49,7 @@ public class Hexa {
               migration:create <description>        Crée une migration SQL vide    ex. migration:create add_phone_to_users
               index:add <Modèle> <champ>…           Indexe un ou des champs filtrés/triés souvent   ex. index:add Post status createdAt
               repo:set <URL git>                    Change l'URL du dépôt partout  ex. repo:set git@github.com:acme/orders-api.git
+              ci:use <github | gitlab | none>       Choisit la CI (tests, puis image Docker publiée)   ex. ci:use gitlab
               dev                                   Lance l'API (http://localhost:8080, doc : /docs)
               test                                  ./mvnw verify (tests + règles d'architecture)
               generator:verify                      Vérifie le générateur de bout en bout (après l'avoir modifié)
@@ -77,6 +78,7 @@ public class Hexa {
             case "migration:create" -> createMigration(rest);
             case "index:add" -> addIndex(rest);
             case "repo:set" -> script("SetRepository.java", rest);
+            case "ci:use" -> useCi(rest);
             case "dev" -> run(concat(mvnw(), List.of("-q", "-pl", "launcher", "-am", "spring-boot:run")));
             case "test" -> run(concat(mvnw(), List.of("verify")));
             case "generator:verify" -> run(List.of("bash", "scripts/verify-generator.sh"));
@@ -115,6 +117,10 @@ public class Hexa {
         String title = ask("Titre de l'API (page /docs)", capitalize(name.replace('-', ' ')), "[^\"#]+", "sans \" ni #");
         String repo = ask("URL du dépôt git (vide = plus tard, ./hexa repo:set)", "", "|git@.+|https://.+",
                 "git@hôte:groupe/projet.git ou https://hôte/groupe/projet");
+        String hosted = ciOf(repo);
+        String ci = hosted == null ? choose("CI (tests, puis image Docker)", "github", "gitlab", "none")
+                : hosted.equals("github") ? choose("CI (tests, puis image Docker)", "github", "gitlab", "none")
+                : choose("CI (tests, puis image Docker)", "gitlab", "github", "none");
         String database = choose("Base de données", DATABASES.toArray(String[]::new));
         String tools = ask("Outils à ajouter, séparés par des espaces (" + String.join(" ", TOOLS.keySet()) + ")", "",
                 "|(" + String.join("|", TOOLS.keySet()) + ")( (" + String.join("|", TOOLS.keySet()) + "))*",
@@ -138,12 +144,13 @@ public class Hexa {
                     package   %s
                     titre     %s
                     dépôt     %s
+                    ci        %s
                     base      %s
                     outils    %s
                     auth      %s
                     module    %s
                     git       %s
-                %n""", name, group, pkg, title, repo.isEmpty() ? "(plus tard)" : repo, database,
+                %n""", name, group, pkg, title, repo.isEmpty() ? "(plus tard)" : repo, ci, database,
                 drivers.isEmpty() ? "(aucun)" : drivers.entrySet().stream().map(d -> d.getKey() + "=" + d.getValue()).collect(Collectors.joining("  ")),
                 auth + (token.isEmpty() ? "" : " (" + token + ")"),
                 module.isEmpty() ? "(aucun)" : module, resetGit ? "nouvel historique" : "inchangé");
@@ -194,8 +201,9 @@ public class Hexa {
             }
         }
 
-        // 5. Dépôt git.
+        // 5. Dépôt git et CI.
         if (!repo.isEmpty() && script("SetRepository.java", List.of(repo)) != 0) return 1;
+        useCi(List.of(ci));
         if (resetGit) {
             deleteTree(ROOT.resolve(".git"));
             run(List.of("git", "init", "-q", "-b", "main"));
@@ -730,6 +738,40 @@ public class Hexa {
                 .collect(Collectors.joining(", ")) + ");\n");
         System.out.println("  + " + ROOT.relativize(file));
         return 0;
+    }
+
+    // ---------------------------------------------------------------------------------------------- ci:use
+
+    /** CI → son fichier dans le projet ; le modèle est dans scripts/ci/<ci>.yml (docs/EXPLOITATION.md). */
+    static final Map<String, String> CI = Map.of("github", ".github/workflows/ci.yml", "gitlab", ".gitlab-ci.yml");
+
+    static int useCi(List<String> args) throws IOException {
+        String choice = args.size() == 1 ? args.get(0) : "";
+        if (!CI.containsKey(choice) && !choice.equals("none")) fail("Usage : ./hexa ci:use github | gitlab | none");
+        for (Map.Entry<String, String> ci : CI.entrySet()) {
+            Path file = ROOT.resolve(ci.getValue());
+            if (ci.getKey().equals(choice)) {
+                Files.createDirectories(file.getParent());
+                Files.copy(ROOT.resolve("scripts/ci/" + choice + ".yml"), file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                System.out.println("  + " + ci.getValue());
+            } else if (Files.deleteIfExists(file)) {
+                System.out.println("  - " + ci.getValue());
+                for (Path dir = file.getParent(); !dir.equals(ROOT) && isEmptyDir(dir); dir = dir.getParent()) Files.delete(dir);
+            }
+        }
+        return 0;
+    }
+
+    static boolean isEmptyDir(Path dir) throws IOException {
+        try (Stream<Path> entries = Files.list(dir)) {
+            return entries.findAny().isEmpty();
+        }
+    }
+
+    /** github / gitlab d'après l'hôte de l'URL du dépôt ; {@code null} si inconnu. */
+    static String ciOf(String repo) {
+        String host = repo.replaceFirst("^(git@|https://)", "").replaceFirst("[:/].*", "").toLowerCase(Locale.ROOT);
+        return host.contains("github") ? "github" : host.contains("gitlab") ? "gitlab" : null;
     }
 
     // ---------------------------------------------------------------------------------------------- outils

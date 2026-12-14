@@ -3,7 +3,7 @@
 Template de microservice Spring Boot 4 / Java 17 en **architecture hexagonale stricte** (ports & adaptateurs).
 Il démarre sans rien installer (H2 en mémoire) et reste **léger** : on n'ajoute que ce dont le projet a besoin.
 
-- **Le socle** : health check, ping, uptime ; erreurs uniformes (RFC 9457), pagination, persistance CRUD générique
+- **Le socle** : health check, ping, uptime ; sondes, métriques Prometheus, traces OpenTelemetry ; erreurs uniformes (RFC 9457), pagination, persistance CRUD générique
   (JPA) avec **suppression logique**, transactions, migrations SQL (Flyway) ;
 - **la base de données au choix**, changeable à tout moment : `./hexa db:use h2 | postgres | mysql | mariadb |
   sqlite | oracle | sqlserver` — les migrations s'écrivent une fois pour toutes les bases ;
@@ -47,6 +47,7 @@ L'assistant pose les questions une à une (Entrée = valeur proposée), récapit
   ? Package Java racine [com.acme.monprojet] :
   ? Titre de l'API (page /docs) [Mon projet] :
   ? URL du dépôt git (vide = plus tard, ./hexa repo:set) : git@github.com:acme/mon-projet.git
+  ? CI (tests, puis image Docker) (github | gitlab | none) [github] :
   ? Base de données (h2 | postgres | mysql | mariadb | sqlite | oracle | sqlserver) [h2] : postgres
   ? Outils à ajouter, séparés par des espaces (cache lock messaging storage) : storage cache
   ? Driver storage (local | s3) [local] :
@@ -59,7 +60,7 @@ L'assistant pose les questions une à une (Entrée = valeur proposée), récapit
 
 Il renomme le package (sources déplacées), le `groupId`/`artifactId` des 5 `pom.xml`, le nom de l'application, le
 titre de la doc, installe la base et les outils choisis (avec leur driver), met l'URL du dépôt partout,
-réinitialise git et génère le premier module. Rien n'est modifié avant la confirmation finale.
+pose la CI de l'hébergeur (GitHub Actions ou GitLab CI), réinitialise git et génère le premier module. Rien n'est modifié avant la confirmation finale.
 
 Ensuite :
 
@@ -86,6 +87,7 @@ Une seule entrée pour tout, `./hexa` (sans argument : la liste) :
 ./hexa migration:create add_phone_to_users                            # migration SQL vide, bien horodatée
 ./hexa index:add Post status createdAt                                # index (composé) pour les listes filtrées/triées
 ./hexa repo:set git@github.com:acme/orders-api.git                    # change l'URL du dépôt partout
+./hexa ci:use gitlab                                                  # CI GitHub Actions ou GitLab CI (tests, image Docker)
 ./hexa dev                                                            # lance l'API → http://localhost:8080/docs
 ./hexa test                                                           # ./mvnw verify
 ./hexa generator:verify                                               # après une modification du générateur
@@ -97,6 +99,7 @@ Une seule entrée pour tout, `./hexa` (sans argument : la liste) :
 | [agent/](agent/README.md) | **Le guide des agents IA** (Claude, Codex, Cursor…) : philosophie, commandes, règles, glossaire. Lisible aussi par un humain pressé |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **Comprendre** l'architecture, les modules, les règles, et **ajouter une fonctionnalité** pas à pas |
 | [docs/OUTILS.md](docs/OUTILS.md) | Les outils de base : erreurs, pagination, CRUD, stockage, upload, cache, verrous, messages, e-mails |
+| [docs/EXPLOITATION.md](docs/EXPLOITATION.md) | La production : sondes, métriques Prometheus, traces OpenTelemetry, logs JSON |
 | [docs/AUTH.md](docs/AUTH.md) | L'authentification (locale ou Keycloak) et les droits : comptes, profils, rôles |
 | [docs/API-DOC.md](docs/API-DOC.md) | Documenter l'API : la Javadoc des contrôleurs devient la page `/docs` (Scalar) |
 | [docs/GENERATEUR.md](docs/GENERATEUR.md) | Générer un module CRUD complet à partir d'un modèle |

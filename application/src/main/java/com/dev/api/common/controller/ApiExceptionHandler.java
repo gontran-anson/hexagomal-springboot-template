@@ -9,6 +9,7 @@ import com.dev.api.common.exception.UnauthorizedException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -39,7 +40,7 @@ import java.util.Map;
  *   <tr><td>{@link TooManyRequestsException}</td><td>429 + {@code Retry-After}</td></tr>
  *   <tr><td>Validation {@code @Valid} d'un corps</td><td>400 + {@code errors: {champ: message}}</td></tr>
  *   <tr><td>Erreurs Spring MVC (JSON illisible, paramètre manquant, 405, 413…)</td><td>leur code standard (hérité)</td></tr>
- *   <tr><td>Toute autre exception</td><td>500, <b>sans</b> le message (journalisé côté serveur)</td></tr>
+ *   <tr><td>Toute autre exception</td><td>500, <b>sans</b> le message (journalisé côté serveur), avec {@code traceId}</td></tr>
  * </table>
  *
  * Nouvelle exception métier → l'ajouter dans {@code domain/…/exception/} en étendant {@code DomainException},
@@ -96,7 +97,10 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     ProblemDetail unexpected(Exception e) {
         log.error("Unhandled exception", e);
-        return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error");
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error");
+        String traceId = MDC.get("traceId");   // à citer au support : retrouve la requête dans les logs
+        if (traceId != null) problem.setProperty("traceId", traceId);
+        return problem;
     }
 
     /** Ajoute le détail par champ ({@code errors}) à la réponse 400 standard de Spring. */

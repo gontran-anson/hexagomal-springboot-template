@@ -1,0 +1,46 @@
+# CI GitLab (./hexa ci:use gitlab) : tests à chaque push et merge request ; image publiée depuis la branche par défaut.
+# Image : registre du projet ($CI_REGISTRY_IMAGE), étiquetée du commit et « latest » (docs/EXPLOITATION.md).
+# Runners : Docker-in-Docker (services docker:dind) — le cas des runners partagés de gitlab.com.
+
+stages: [verify, image]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+variables:
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  # Testcontainers parle au Docker du service dind : les tests sur les vrais services tournent.
+  DOCKER_HOST: "tcp://docker:2375"
+  DOCKER_TLS_CERTDIR: ""
+  TESTCONTAINERS_HOST_OVERRIDE: "docker"
+
+verify:
+  stage: verify
+  image: eclipse-temurin:17-jdk      # la même version que <java.version> du pom.xml
+  services:
+    - docker:27-dind
+  cache:
+    key: maven
+    paths: [.m2/repository]
+  script:
+    - ./mvnw -B verify
+  artifacts:
+    when: always
+    reports:
+      junit: "**/target/surefire-reports/TEST-*.xml"
+
+image:
+  stage: image
+  image: docker:27
+  services:
+    - docker:27-dind
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" -t "$CI_REGISTRY_IMAGE:latest" .
+    - docker push --all-tags "$CI_REGISTRY_IMAGE"

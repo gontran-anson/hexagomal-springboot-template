@@ -41,6 +41,7 @@ Dans chaque module Maven, le code est rangé par fonctionnalité : `com.dev.api.
 | Changer de base de données | `./hexa db:use postgres` |
 | Modifier le schéma SQL | `./hexa migration:create add_phone_to_users` |
 | Accélérer une liste filtrée ou triée | `./hexa index:add Post status createdAt` |
+| Changer d'hébergeur de CI (GitHub, GitLab) | `./hexa ci:use gitlab` |
 | Lancer l'API / tout vérifier | `./hexa dev` / `./hexa test` |
 
 `./hexa` seul affiche toutes les commandes et leurs options.
@@ -51,5 +52,5 @@ Dans chaque module Maven, le code est rangé par fonctionnalité : `com.dev.api.
 - **Nommer un concept, comprendre un terme du projet** : [glossaire.md](glossaire.md).
 - **Approfondir un sujet** : `docs/ARCHITECTURE.md` (couches, ajouter une fonctionnalité), `docs/GENERATEUR.md`
   (modules, relations), `docs/OUTILS.md` (erreurs, pagination, fichiers, cache, verrous, messages, e-mails,
-  transactions, migrations), `docs/AUTH.md`, `docs/TESTS.md`, `docs/API-DOC.md`.
+  transactions, migrations), `docs/EXPLOITATION.md` (sondes, métriques, traces, logs), `docs/AUTH.md`, `docs/TESTS.md`, `docs/API-DOC.md`.
 - **Comprendre pourquoi** : `docs/adr/`.
