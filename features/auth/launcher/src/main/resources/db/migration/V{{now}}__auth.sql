@@ -65,6 +65,7 @@ INSERT INTO "roles" ("code", "description") VALUES ('account:read', 'Lire les co
 INSERT INTO "roles" ("code", "description") VALUES ('account:write', 'Créer, modifier, désactiver, supprimer des comptes et changer leurs accès');
 INSERT INTO "roles" ("code", "description") VALUES ('access:read', 'Lire les profils et les rôles');
 INSERT INTO "roles" ("code", "description") VALUES ('access:write', 'Créer, modifier, supprimer des profils');
+INSERT INTO "roles" ("code", "description") VALUES ('audit:read', 'Lire le journal des modifications');
 
 INSERT INTO "profiles" ("code", "name") VALUES ('admin', 'Administrateur');
 INSERT INTO "profiles" ("code", "name") VALUES ('user', 'Utilisateur');
@@ -72,3 +73,4 @@ INSERT INTO "profile_roles" ("profile_code", "role_code") VALUES ('admin', 'acco
 INSERT INTO "profile_roles" ("profile_code", "role_code") VALUES ('admin', 'account:write');
 INSERT INTO "profile_roles" ("profile_code", "role_code") VALUES ('admin', 'access:read');
 INSERT INTO "profile_roles" ("profile_code", "role_code") VALUES ('admin', 'access:write');
+INSERT INTO "profile_roles" ("profile_code", "role_code") VALUES ('admin', 'audit:read');

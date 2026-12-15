@@ -1,5 +1,6 @@
 package com.dev.api.common.adapter.persistence;
 
+import com.dev.api.common.model.Change;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -50,5 +51,9 @@ public class ChangeLogEntity {
         this.changes = changes;
         this.changedBy = changedBy;
         this.changedAt = changedAt;
+    }
+
+    Change toModel() {
+        return new Change(id, entity, entityId, action, changes, changedBy, changedAt);
     }
 }

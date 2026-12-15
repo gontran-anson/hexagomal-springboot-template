@@ -162,7 +162,8 @@ une modification sans changement reste sans effet (ni version, ni date).
 
 **Journal des modifications** : `@Journaled` sur une entité → chaque création, modification et suppression ajoute
 une ligne à `change_log`, dans la même transaction : entité, id, action, champs changés en JSON
-(`{"name": ["avant", "après"]}`), auteur, date. Activé sur les comptes et profils (outil auth). Le journal grossit
+(`{"name": ["avant", "après"]}`), auteur, date. Activé sur les comptes et profils (outil auth). Lecture :
+`ChangeLogServicePort.list(table, id, page)` ; par l'API avec l'outil auth (`GET /changes`, rôle `audit:read`). Le journal grossit
 avec les écritures : le réserver aux données dont on doit pouvoir dire qui a changé quoi.
 
 **Identifiants** : UUID version 7 (`Uuids.v7()`, RFC 9562), générés par le service à la création. Ils commencent

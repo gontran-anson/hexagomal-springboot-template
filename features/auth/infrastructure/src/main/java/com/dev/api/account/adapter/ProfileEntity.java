@@ -47,10 +47,10 @@ class ProfileEntity extends AuditableEntity {
         e.name = p.name();
         e.roles = new HashSet<>(p.roles());
         e.version = p.version();
-        return e;
+        return e.keeping(p.audit());
     }
 
     Profile toModel() {
-        return new Profile(id, name, roles, version);
+        return new Profile(id, name, roles, version, audit());
     }
 }

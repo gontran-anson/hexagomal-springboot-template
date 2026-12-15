@@ -1,7 +1,10 @@
 package com.dev.api.common;
 
+import com.dev.api.common.port.api.ChangeLogServicePort;
 import com.dev.api.common.port.api.MonitoringServicePort;
+import com.dev.api.common.port.spi.ChangeLogPersistencePort;
 import com.dev.api.common.port.spi.HealthProbePort;
+import com.dev.api.common.service.ChangeLogService;
 import com.dev.api.common.service.MonitoringService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -30,5 +33,11 @@ public class CommonConfiguration {
     MonitoringServicePort monitoringService(List<HealthProbePort> probes) {
         Instant jvmStart = Instant.ofEpochMilli(ManagementFactory.getRuntimeMXBean().getStartTime());
         return new MonitoringService(probes, Duration.ofSeconds(3), jvmStart, Clock.systemUTC());
+    }
+
+    /** Journal des modifications ({@code @Journaled}) : lu par l'API seulement avec l'outil auth ({@code GET /changes}). */
+    @Bean
+    ChangeLogServicePort changeLogService(ChangeLogPersistencePort changes) {
+        return new ChangeLogService(changes);
     }
 }

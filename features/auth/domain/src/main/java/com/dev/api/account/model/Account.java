@@ -1,5 +1,6 @@
 package com.dev.api.account.model;
 
+import com.dev.api.common.model.Audit;
 import com.dev.api.common.model.Uuids;
 
 import java.util.Locale;
@@ -13,10 +14,11 @@ import java.util.UUID;
  * {@code externalId} : l'identifiant chez le fournisseur d'identité externe (Keycloak : {@code sub}), sinon {@code null}.
  * L'e-mail est toujours en minuscules. {@code version} : {@code null} tant qu'il n'est pas enregistré (verrouillage
  * optimiste, ADR-0013) ; chaque {@code with…} la garde, donc un enregistrement concurrent → 409.
+ * {@code audit} : qui l'a créé et modifié, et quand ({@link Audit#NONE} tant qu'il n'est pas enregistré).
  */
 public record Account(UUID id, String email, String displayName, AccountStatus status, String externalId,
                       boolean emailVerified, Set<String> profiles, Set<String> grantedRoles, Set<String> revokedRoles,
-                      Long version) {
+                      Long version, Audit audit) {
 
     public Account {
         email = normalizeEmail(email);
@@ -27,7 +29,7 @@ public record Account(UUID id, String email, String displayName, AccountStatus s
 
     public static Account create(String email, String displayName, String externalId, boolean emailVerified, Set<String> profiles) {
         return new Account(Uuids.v7(), email, displayName, AccountStatus.ACTIVE, externalId, emailVerified,
-                profiles, Set.of(), Set.of(), null);
+                profiles, Set.of(), Set.of(), null, Audit.NONE);
     }
 
     public static String normalizeEmail(String email) {
@@ -47,22 +49,22 @@ public record Account(UUID id, String email, String displayName, AccountStatus s
     }
 
     public Account withIdentity(String email, String displayName) {
-        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles, version);
+        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles, version, audit);
     }
 
     public Account withStatus(AccountStatus status) {
-        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles, version);
+        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles, version, audit);
     }
 
     public Account withExternalId(String externalId) {
-        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles, version);
+        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles, version, audit);
     }
 
     public Account withEmailVerified() {
-        return new Account(id, email, displayName, status, externalId, true, profiles, grantedRoles, revokedRoles, version);
+        return new Account(id, email, displayName, status, externalId, true, profiles, grantedRoles, revokedRoles, version, audit);
     }
 
     public Account withAccess(Set<String> profiles, Set<String> grantedRoles, Set<String> revokedRoles) {
-        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles, version);
+        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, grantedRoles, revokedRoles, version, audit);
     }
 }

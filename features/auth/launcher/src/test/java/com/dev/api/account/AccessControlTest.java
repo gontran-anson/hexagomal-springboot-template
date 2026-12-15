@@ -113,8 +113,11 @@ class AccessControlTest extends FunctionalTest {
         assertThat(jdbc.queryForMap("SELECT \"created_by\", \"updated_by\" FROM \"profiles\" WHERE \"code\" = ?", code))
                 .containsEntry("created_by", admin).containsEntry("updated_by", admin);
 
-        send("PUT", "/profiles/" + code, """
+        Reply updated = send("PUT", "/profiles/" + code, """
                 {"name": "Auteurs", "roles": ["account:read"]}""");
+        assertThat(updated.body().get("createdBy").asString()).isEqualTo(admin);
+        assertThat(updated.body().get("updatedBy").asString()).isEqualTo(admin);
+        assertThat(updated.body().get("createdAt").isNull()).isFalse();
         var journal = jdbc.query("SELECT \"action\", \"changes\", \"changed_by\" FROM \"change_log\""
                 + " WHERE \"entity\" = 'profiles' AND \"entity_id\" = ? ORDER BY \"changed_at\", \"id\"",
                 (rs, i) -> java.util.Arrays.asList(rs.getString(1), rs.getString(2), rs.getString(3)), code);
@@ -122,6 +125,13 @@ class AccessControlTest extends FunctionalTest {
         assertThat(journal).extracting(row -> row.get(1)).contains("{\"name\":[\"Auteur\",\"Auteurs\"]}",
                 "{\"roles\":[[],[\"account:read\"]]}");
         assertThat(journal.get(1).get(2)).isEqualTo(admin);
+
+        Reply changes = get("/changes?entity=profiles&entityId=" + code);
+        assertThat(changes.status()).as(changes.raw().body()).isEqualTo(200);
+        assertThat(changes.body().get("totalElements").asLong()).isEqualTo(3);
+        assertThat(changes.body().get("items").get(2).get("action").asString()).isEqualTo("CREATE");   // le plus ancien en dernier
+        assertThat(changes.body().toString()).contains("\"name\":[\"Auteur\",\"Auteurs\"]");
+        assertThat(as(TestAuthentication.userToken(this, email())).get("/changes?entity=profiles").status()).isEqualTo(403);
     }
 
     @Test

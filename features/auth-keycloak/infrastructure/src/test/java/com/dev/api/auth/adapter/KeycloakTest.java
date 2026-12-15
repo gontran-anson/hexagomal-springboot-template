@@ -32,7 +32,8 @@ class KeycloakTest {
             .withExposedPorts(8080)
             .withCopyFileToContainer(MountableFile.forHostPath(Path.of("../keycloak/realm-dev.json")), "/opt/keycloak/data/import/realm-dev.json")
             .withCommand("start-dev", "--import-realm")
-            .waitingFor(Wait.forHttp("/realms/app").forPort(8080).withStartupTimeout(Duration.ofMinutes(3)));
+            .waitingFor(Wait.forHttp("/realms/app").forPort(8080)
+                    .withStartupTimeout(Duration.ofMinutes(6)));   // lent quand Docker est chargé (vérification complète)
 
     private final RestClient http = RestClient.create();
 

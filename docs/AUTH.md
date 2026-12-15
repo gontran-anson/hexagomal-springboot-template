@@ -31,7 +31,10 @@ Garde-fous : le dernier administrateur actif ne peut être ni désactivé, ni su
 
 Comptes et profils ont une version (verrouillage optimiste, ADR-0013) : `ETag` sur `GET` et `PUT`, `If-Match`
 facultatif sur `PUT /accounts/{id}` et `PUT /profiles/{code}` ; deux modifications concurrentes → `409`. Leurs
-modifications sont notées dans le journal `change_log` (`@Journaled`) : qui a donné quel droit, et quand.
+modifications sont notées dans le journal `change_log` (`@Journaled`) : qui a donné quel droit, et quand. Il se
+lit par `GET /changes?entity=profiles&entityId=editor` (rôle `audit:read`, donné au profil `admin`), du plus récent
+au plus ancien ; sans `entityId`, toute la table. Leurs réponses portent aussi `createdAt`, `createdBy`, `updatedAt`,
+`updatedBy`.
 
 ## Protéger un endpoint
 
@@ -157,8 +160,7 @@ changer : `anonymous()` (sans jeton), `as(token)`, `TestAuthentication.userToken
 
 ## Pas encore là
 
-OIDC générique (autre fournisseur que Keycloak) et serveur OAuth2/SSO maison ; lecture du journal
-`change_log` par l'API ; verrouillage par rôle des modules générés **avant** l'ajout de l'outil (à la main :
+OIDC générique (autre fournisseur que Keycloak) et serveur OAuth2/SSO maison ; verrouillage par rôle des modules générés **avant** l'ajout de l'outil (à la main :
 `@PreAuthorize` + migration qui insère les rôles).
 
 Retirer l'outil : retirer d'abord les `@PreAuthorize` des modules (sinon ils ne compilent plus) ; les migrations

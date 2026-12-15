@@ -1,5 +1,6 @@
 package com.dev.api.account.service;
 
+import com.dev.api.common.model.Audit;
 import com.dev.api.account.model.Profile;
 import com.dev.api.account.model.Role;
 import com.dev.api.account.port.api.AccessServicePort;
@@ -27,7 +28,7 @@ public final class AccessService implements AccessServicePort {
     @Override
     public Profile createProfile(String code, ProfileCommand command) {
         if (profiles.existsById(code)) throw new ConflictException("profile already exists: " + code);
-        return save(code, command, null);
+        return save(code, command, null, Audit.NONE);
     }
 
     @Override
@@ -46,7 +47,7 @@ public final class AccessService implements AccessServicePort {
         if (version != null && !version.equals(current.version())) {
             throw new ConflictException("Profile " + code + " has changed: version " + current.version() + ", not " + version);
         }
-        return save(code, command, current.version());
+        return save(code, command, current.version(), current.audit());
     }
 
     @Override
@@ -62,11 +63,11 @@ public final class AccessService implements AccessServicePort {
         return roles.findAll(query);
     }
 
-    private Profile save(String code, ProfileCommand command, Long version) {
+    private Profile save(String code, ProfileCommand command, Long version, Audit audit) {
         for (String role : command.roles()) {
             if (!roles.existsById(role)) throw new BusinessRuleException("unknown role: " + role);
         }
-        Profile saved = profiles.save(new Profile(code, command.name(), command.roles(), version));
+        Profile saved = profiles.save(new Profile(code, command.name(), command.roles(), version, audit));
         rolesCache.clear();                                 // les droits de tous ses comptes changent
         return saved;
     }

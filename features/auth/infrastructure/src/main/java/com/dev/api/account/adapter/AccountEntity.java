@@ -84,11 +84,11 @@ class AccountEntity extends AuditableEntity {
         a.grantedRoles().forEach(r -> e.roleOverrides.put(r, GRANT));
         a.revokedRoles().forEach(r -> e.roleOverrides.put(r, REVOKE));
         e.version = a.version();
-        return e;
+        return e.keeping(a.audit());
     }
 
     Account toModel() {
-        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, codes(GRANT), codes(REVOKE), version);
+        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, codes(GRANT), codes(REVOKE), version, audit());
     }
 
     private Set<String> codes(String mode) {

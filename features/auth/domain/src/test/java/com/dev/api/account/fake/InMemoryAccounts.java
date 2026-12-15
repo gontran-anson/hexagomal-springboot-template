@@ -1,5 +1,6 @@
 package com.dev.api.account.fake;
 
+import com.dev.api.common.model.Audit;
 import com.dev.api.account.model.Account;
 import com.dev.api.account.model.Profile;
 import com.dev.api.account.model.Role;
@@ -44,22 +45,22 @@ public final class InMemoryAccounts {
             Long current = findById(a.id()).map(Account::version).orElse(null);
             if (a.version() != null && !a.version().equals(current)) throw new ConflictException("Account " + a.id() + " has changed");
             return super.save(new Account(a.id(), a.email(), a.displayName(), a.status(), a.externalId(), a.emailVerified(),
-                    a.profiles(), a.grantedRoles(), a.revokedRoles(), a.version() == null ? 0L : a.version() + 1));
+                    a.profiles(), a.grantedRoles(), a.revokedRoles(), a.version() == null ? 0L : a.version() + 1, a.audit()));
         }
     }
 
     public static class Profiles extends InMemoryCrudPersistence<Profile, String> implements ProfilePersistencePort {
         public Profiles() {
             super(Profile::code);
-            save(new Profile(Profile.ADMIN, "Administrateur", Set.of("account:read", "account:write", "access:read", "access:write"), null));
-            save(new Profile("user", "Utilisateur", Set.of(), null));
+            save(new Profile(Profile.ADMIN, "Administrateur", Set.of("account:read", "account:write", "access:read", "access:write"), null, Audit.NONE));
+            save(new Profile("user", "Utilisateur", Set.of(), null, Audit.NONE));
         }
 
         /** Comme la base : version périmée → 409 ; version augmentée à chaque enregistrement. */
         @Override public Profile save(Profile p) {
             Long current = findById(p.code()).map(Profile::version).orElse(null);
             if (p.version() != null && !p.version().equals(current)) throw new ConflictException("Profile " + p.code() + " has changed");
-            return super.save(new Profile(p.code(), p.name(), p.roles(), p.version() == null ? 0L : p.version() + 1));
+            return super.save(new Profile(p.code(), p.name(), p.roles(), p.version() == null ? 0L : p.version() + 1, p.audit()));
         }
     }
 
