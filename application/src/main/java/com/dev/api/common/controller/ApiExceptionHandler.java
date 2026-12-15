@@ -7,6 +7,7 @@ import com.dev.api.common.exception.NotFoundException;
 import com.dev.api.common.exception.TooManyRequestsException;
 import com.dev.api.common.exception.UnauthorizedException;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -38,7 +39,7 @@ import java.util.Map;
  *   <tr><td>{@link ConflictException}</td><td>409</td></tr>
  *   <tr><td>{@link BusinessRuleException}</td><td>422</td></tr>
  *   <tr><td>{@link TooManyRequestsException}</td><td>429 + {@code Retry-After}</td></tr>
- *   <tr><td>Validation {@code @Valid} d'un corps</td><td>400 + {@code errors: {champ: message}}</td></tr>
+ *   <tr><td>Validation {@code @Valid} d'un corps, ou d'un {@code PATCH} ({@link MergePatch})</td><td>400 + {@code errors: {champ: message}}</td></tr>
  *   <tr><td>Erreurs Spring MVC (JSON illisible, paramètre manquant, 405, 413…)</td><td>leur code standard (hérité)</td></tr>
  *   <tr><td>Toute autre exception</td><td>500, <b>sans</b> le message (journalisé côté serveur), avec {@code traceId}</td></tr>
  * </table>
@@ -88,6 +89,17 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ProblemDetail tooManyRequests(TooManyRequestsException e, HttpServletResponse response) {
         response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1, e.retryAfter().toSeconds())));
         return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, e.getMessage());
+    }
+
+    /** Validation hors {@code @Valid} ({@link MergePatch}) : même réponse qu'un corps invalide. */
+    @ExceptionHandler(ConstraintViolationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    ProblemDetail invalid(ConstraintViolationException e) {
+        Map<String, String> errors = new LinkedHashMap<>();
+        e.getConstraintViolations().forEach(v -> errors.putIfAbsent(v.getPropertyPath().toString(), v.getMessage()));
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Validation failed");
+        problem.setProperty("errors", errors);
+        return problem;
     }
 
     // hexa:anchor handlers

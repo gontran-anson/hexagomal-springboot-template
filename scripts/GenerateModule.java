@@ -394,11 +394,12 @@ public class GenerateModule {
                   POST   %s                      créer      → 201
                   GET    %s?sort=-createdAt      lister     → 200 (page, tri, filtres : voir /docs)
                   GET    %s/{id}                 lire       → 200 | 404
-                  PUT    %s/{id}                 remplacer  → 200 | 404
+                  PUT    %s/{id}                 remplacer  → 200 | 404 | 409
+                  PATCH  %s/{id}                 modifier   → 200 | 404 | 409 (seuls les champs envoyés)
                   DELETE %s/{id}                 supprimer  → 204 | 404 (suppression logique)
 
                 Ensuite : ./hexa test   (puis ajoutez vos règles métier dans %sService.java)"""
-                .formatted(M, files.size(), M, path, path, path, path, path, M));
+                .formatted(M, files.size(), M, path, path, path, path, path, path, M));
         if (access != null) {
             System.out.println("Accès : " + switch (access) {
                 case "roles" -> "rôles " + vars.get("role") + ":read|create|update|delete, donnés au profil admin "
@@ -521,7 +522,7 @@ public class GenerateModule {
 
                     @Override
                     public {{M}} create(Command command) {
-                {{refChecks}}        return {{ms}}.save(new {{M}}(UUID.randomUUID(), {{commandArgs}}, null));
+                {{refChecks}}        return {{ms}}.save(new {{M}}(Uuids.v7(), {{commandArgs}}, null));
                     }
 
                     @Override
@@ -570,7 +571,7 @@ public class GenerateModule {
                 "{{BASE}}.common.model.Page",
                 "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{pkg}}.model.{{M}}", "{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort",
                 "{{BASE}}.{{pkg}}.port.spi.{{M}}PersistencePort", "{{BASE}}.common.port.spi.DeletionRulesPort",
-                "java.util.Collection", "java.util.List", "java.util.UUID")));
+                "{{BASE}}.common.model.Uuids", "java.util.Collection", "java.util.List", "java.util.UUID")));
     }
 
     /** Fausse persistance de {{M}}, réutilisée par les tests des modules qui le référencent. */
@@ -909,6 +910,7 @@ public class GenerateModule {
         List<String> extra = new ArrayList<>(fields.stream().filter(f -> !f.optional())
                 .map(f -> "jakarta.validation.constraints." + f.t().constraint()).distinct().toList());
         extra.add("{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort");
+        extra.add("{{BASE}}.{{pkg}}.model.{{M}}");
         String params = join(fields, f -> " * @param " + f.name() + " " + (f.ref() != null
                 ? (f.optional() ? "facultatif : identifiant d'un " : "identifiant d'un ") + f.ref() + " existant"
                 : f.t().constraint().equals("NotBlank") ? "obligatoire, non vide" : "obligatoire")
@@ -928,8 +930,13 @@ public class GenerateModule {
                     {{M}}ServicePort.Command toCommand() {
                         return new {{M}}ServicePort.Command({{args}});
                     }
+
+                    /** L'état actuel, comme une requête complète : la base d'un {@code PATCH}. */
+                    static {{M}}Request of({{M}} current) {
+                        return new {{M}}Request({{currentArgs}});
+                    }
                 }
-                """.replace("{{requestParams}}", params), imports(true, extra.toArray(String[]::new)));
+                """.replace("{{requestParams}}", params).replace("{{currentArgs}}", join(fields, f -> "current." + f.name() + "()", ", ")), imports(true, extra.toArray(String[]::new)));
     }
 
     String response() {
@@ -1083,6 +1090,8 @@ public class GenerateModule {
                 "{{BASE}}.common.controller.Include", "{{BASE}}.common.model.Page", "java.net.URI", "java.util.UUID",
                 "{{BASE}}.common.controller.Sorting", "java.util.Set", "java.time.Instant", "{{BASE}}.common.controller.ETags",
                 "org.springframework.web.bind.annotation.RequestHeader",
+                "org.springframework.web.bind.annotation.PatchMapping", "{{BASE}}.common.controller.MergePatch",
+                "tools.jackson.databind.JsonNode", "java.util.Objects",
                 "org.springframework.format.annotation.DateTimeFormat"));
         if (refs) extra.add("{{BASE}}.common.exception.BusinessRuleException");
         if (fields.stream().anyMatch(f -> f.ref() != null || IN_TYPES.contains(f.type()))) extra.add("java.util.List");
@@ -1097,8 +1106,8 @@ public class GenerateModule {
                 /**
                  * Les {{Ms}}.
                  *
-                 * Liste paginée, création, lecture, remplacement complet et suppression. Les relations s'incluent dans
-                 * les réponses avec {@code ?include=} (ex. {@code ?include=a,b.c}, 3 niveaux au plus).
+                 * Liste paginée, création, lecture, remplacement complet, modification partielle et suppression. Les
+                 * relations s'incluent dans les réponses avec {@code ?include=} (ex. {@code ?include=a,b.c}, 3 niveaux au plus).
                  */
                 @RestController
                 @RequestMapping("/{{path}}")
@@ -1185,6 +1194,32 @@ public class GenerateModule {
                             @RequestHeader(value = "If-Match", required = false) String ifMatch,
                             @Valid @RequestBody {{M}}Request request) throws NotFoundException, ConflictException{{refSig}} {
                         {{M}} updated = {{ms}}.update(id, request.toCommand(), ETags.version(ifMatch));
+                        return ResponseEntity.ok().eTag(ETags.of(updated.version())).body(includes.render(updated, Include.NONE));
+                    }
+
+                    /**
+                     * Modifier une partie d'un {{M}}.
+                     *
+                     * JSON Merge Patch (RFC 7396) : seuls les champs envoyés changent, {@code null} efface un champ
+                     * facultatif ; le résultat suit les mêmes règles qu'un remplacement.
+                     * Refusé si le {{M}} change pendant la modification, ou depuis la version {@code If-Match}.
+                     *
+                     * @param id      identifiant du {{M}}. Ex. {@code 3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10}
+                     * @param ifMatch facultatif, recommandé : la version lue (en-tête {@code ETag}). Ex. {@code "0"}
+                     * @param changes les champs à changer, parmi ceux d'un remplacement
+                     * @return le {{M}} modifié
+                     * @header ETag sa nouvelle version
+                     * @throws NotFoundException aucun {{M}} avec cet identifiant{{refDoc}}
+                     * @throws ConflictException le {{M}} a changé depuis la version {@code If-Match} (relire, puis réessayer)
+                     */
+                    @PatchMapping(value = "/{id}", consumes = {"application/merge-patch+json", "application/json"})
+                    {{preUpdate}}public ResponseEntity<{{M}}Response> patch{{M}}(@PathVariable UUID id,
+                            @RequestHeader(value = "If-Match", required = false) String ifMatch,
+                            @RequestBody JsonNode changes) throws NotFoundException, ConflictException{{refSig}} {
+                        {{M}} current = {{ms}}.get(id);
+                        {{M}}Request request = MergePatch.apply({{M}}Request.of(current), changes);
+                        Long version = Objects.requireNonNullElse(ETags.version(ifMatch), current.version());
+                        {{M}} updated = {{ms}}.update(id, request.toCommand(), version);
                         return ResponseEntity.ok().eTag(ETags.of(updated.version())).body(includes.render(updated, Include.NONE));
                     }
 
@@ -1392,6 +1427,45 @@ public class GenerateModule {
 
                         assertThat(reply.status()).isEqualTo(400);
                         assertThat(reply.body().at("/errors/{{firstField}}").isMissingNode()).isFalse();
+                    }
+
+                    @Test
+                    void a_creation_retried_with_the_same_idempotency_key_runs_once() throws Exception {
+                        String body = body(this), key = UUID.randomUUID().toString();
+
+                        Reply first = post(key, body);
+                        Reply retried = post(key, body);
+                        assertThat(first.status()).as(first.raw().body()).isEqualTo(201);
+                        assertThat(retried.status()).isEqualTo(201);
+                        assertThat(retried.body().get("id")).isEqualTo(first.body().get("id"));
+                        assertThat(retried.raw().headers().firstValue("Location")).isEqualTo(first.raw().headers().firstValue("Location"));
+                        assertThat(retried.raw().headers().firstValue("Idempotent-Replayed")).hasValue("true");
+                        assertThat(post(key, "{}").status()).isEqualTo(422);
+                    }
+
+                    private Reply post(String idempotencyKey, String body) throws Exception {
+                        return send(request(PATH).header("Content-Type", "application/json").header("Idempotency-Key", idempotencyKey)
+                                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)));
+                    }
+
+                    @Test
+                    void a_patch_keeps_the_fields_not_sent() throws Exception {
+                        String id = createOne(this);
+                        JsonNode before = get(PATH + "/" + id).body();
+                        ObjectNode changes = (ObjectNode) json("{}");
+                        changes.set("{{firstField}}", before.get("{{firstField}}"));
+
+                        Reply patched = send("PATCH", PATH + "/" + id, changes.toString());
+                        assertThat(patched.status()).as(patched.raw().body()).isEqualTo(200);
+                        for (String field : FIELDS) {
+                            assertThat(patched.body().get(field)).as(field).isEqualTo(before.get(field));
+                        }
+
+                        Reply cleared = send("PATCH", PATH + "/" + id, changes.putNull("{{firstField}}").toString());
+                        assertThat(cleared.status()).isEqualTo(400);
+                        assertThat(cleared.body().at("/errors/{{firstField}}").isMissingNode()).isFalse();
+                        assertThat(send("PATCH", PATH + "/" + id, ((ObjectNode) json("{}")).put("unknown", 1).toString()).status())
+                                .isEqualTo(400);
                     }
 
                     @Test

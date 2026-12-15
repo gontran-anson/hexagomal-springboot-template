@@ -1,5 +1,7 @@
 package com.dev.api.account.model;
 
+import com.dev.api.common.model.Uuids;
+
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -22,7 +24,7 @@ public record Account(UUID id, String email, String displayName, AccountStatus s
     }
 
     public static Account create(String email, String displayName, String externalId, boolean emailVerified, Set<String> profiles) {
-        return new Account(UUID.randomUUID(), email, displayName, AccountStatus.ACTIVE, externalId, emailVerified,
+        return new Account(Uuids.v7(), email, displayName, AccountStatus.ACTIVE, externalId, emailVerified,
                 profiles, Set.of(), Set.of());
     }
 

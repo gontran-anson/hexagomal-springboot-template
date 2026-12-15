@@ -13,7 +13,7 @@ import java.util.Map;
 /**
  * Une migration s'écrit une fois pour toutes les bases (./hexa db:use change de base à tout moment) : les types qui
  * diffèrent d'une base à l'autre s'y écrivent {@code ${uuid}}, {@code ${instant}}, {@code ${boolean}}, {@code ${double}},
- * {@code ${bigint}}, {@code ${integer}} ; ce bean les remplace par le type qu'Hibernate attend sur la base connectée.
+ * {@code ${bigint}}, {@code ${integer}}, {@code ${text}} (texte long : {@code @JdbcTypeCode(SqlTypes.LONG32VARCHAR) @Column(length = Integer.MAX_VALUE) String}) ; ce bean les remplace par le type qu'Hibernate attend sur la base connectée.
  *
  * <pre>
  * CREATE TABLE "users" ("id" ${uuid} PRIMARY KEY, "email" VARCHAR(255) NOT NULL, "created_at" ${instant});
@@ -29,16 +29,18 @@ public class DatabaseConfiguration {
 
     /** Nom renvoyé par le pilote JDBC → types SQL. Ce sont ceux qu'Hibernate valide au démarrage (ddl-auto: validate). */
     static final Map<String, Map<String, String>> SQL_TYPES = Map.of(
-            "H2", types("UUID", "TIMESTAMP(6) WITH TIME ZONE", "BOOLEAN", "FLOAT(53)", "BIGINT", "INTEGER"),
-            "PostgreSQL", types("UUID", "TIMESTAMP(6) WITH TIME ZONE", "BOOLEAN", "FLOAT(53)", "BIGINT", "INTEGER"),
-            "MySQL", types("BINARY(16)", "DATETIME(6)", "BIT", "FLOAT(53)", "BIGINT", "INTEGER"),
-            "MariaDB", types("UUID", "DATETIME(6)", "BIT", "FLOAT(53)", "BIGINT", "INTEGER"),
-            "Oracle", types("RAW(16)", "TIMESTAMP(9) WITH TIME ZONE", "BOOLEAN", "BINARY_DOUBLE", "NUMBER(19,0)", "NUMBER(10,0)"),
-            "Microsoft SQL Server", types("UNIQUEIDENTIFIER", "DATETIMEOFFSET(7)", "BIT", "FLOAT(53)", "BIGINT", "INT"),
-            "SQLite", types("BLOB", "TIMESTAMP", "BOOLEAN", "FLOAT", "BIGINT", "INTEGER"));
+            "H2", types("UUID", "TIMESTAMP(6) WITH TIME ZONE", "BOOLEAN", "FLOAT(53)", "BIGINT", "INTEGER", "CLOB"),
+            "PostgreSQL", types("UUID", "TIMESTAMP(6) WITH TIME ZONE", "BOOLEAN", "FLOAT(53)", "BIGINT", "INTEGER", "TEXT"),
+            "MySQL", types("BINARY(16)", "DATETIME(6)", "BIT", "FLOAT(53)", "BIGINT", "INTEGER", "LONGTEXT"),
+            "MariaDB", types("UUID", "DATETIME(6)", "BIT", "FLOAT(53)", "BIGINT", "INTEGER", "LONGTEXT"),
+            "Oracle", types("RAW(16)", "TIMESTAMP(9) WITH TIME ZONE", "BOOLEAN", "BINARY_DOUBLE", "NUMBER(19,0)", "NUMBER(10,0)", "CLOB"),
+            "Microsoft SQL Server", types("UNIQUEIDENTIFIER", "DATETIMEOFFSET(7)", "BIT", "FLOAT(53)", "BIGINT", "INT", "VARCHAR(MAX)"),
+            "SQLite", types("BLOB", "TIMESTAMP", "BOOLEAN", "FLOAT", "BIGINT", "INTEGER", "CLOB"));
 
-    private static Map<String, String> types(String uuid, String instant, String bool, String dbl, String bigint, String integer) {
-        return Map.of("uuid", uuid, "instant", instant, "boolean", bool, "double", dbl, "bigint", bigint, "integer", integer);
+    private static Map<String, String> types(String uuid, String instant, String bool, String dbl, String bigint, String integer,
+                                             String text) {
+        return Map.of("uuid", uuid, "instant", instant, "boolean", bool, "double", dbl, "bigint", bigint, "integer", integer,
+                "text", text);
     }
 
     @Bean

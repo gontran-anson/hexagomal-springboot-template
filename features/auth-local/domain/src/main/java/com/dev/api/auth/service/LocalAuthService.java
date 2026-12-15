@@ -26,6 +26,7 @@ import com.dev.api.common.exception.NotFoundException;
 import com.dev.api.common.exception.TooManyRequestsException;
 import com.dev.api.common.exception.UnauthorizedException;
 import com.dev.api.common.model.Mail;
+import com.dev.api.common.model.Uuids;
 import com.dev.api.common.port.spi.CachePort;
 import com.dev.api.common.port.spi.MailPort;
 import com.dev.api.common.port.spi.TransactionPort;
@@ -337,7 +338,7 @@ public final class LocalAuthService implements LocalAuthServicePort {
 
     private Tokens openSession(Account account, ClientInfo client, Instant now) {
         String refresh = Secrets.random();
-        AuthSession session = sessions.save(new AuthSession(UUID.randomUUID(), account.id(), Secrets.sha256(refresh), null,
+        AuthSession session = sessions.save(new AuthSession(Uuids.v7(), account.id(), Secrets.sha256(refresh), null,
                 now, now, expiry(now, now), client.ip(), client.userAgent()));
         IssuedToken access = accessTokens.issue(account, session.id());
         return new Tokens(session.id(), access.value(), access.expiresAt(), refresh, session.expiresAt());
@@ -416,7 +417,7 @@ public final class LocalAuthService implements LocalAuthServicePort {
     private String newToken(Account account, TokenPurpose purpose, Duration ttl) {
         oneTimeTokens.deleteAllOf(account.id(), purpose);
         String token = Secrets.random();
-        oneTimeTokens.save(new OneTimeToken(UUID.randomUUID(), account.id(), purpose, Secrets.sha256(token), clock.instant().plus(ttl)));
+        oneTimeTokens.save(new OneTimeToken(Uuids.v7(), account.id(), purpose, Secrets.sha256(token), clock.instant().plus(ttl)));
         return token;
     }
 

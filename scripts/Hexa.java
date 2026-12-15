@@ -661,7 +661,7 @@ public class Hexa {
                 String sql = Files.readString(f).replaceAll("(?m)--.*$", "").replaceAll("\\$\\{\\w+}", "");
                 if (literal.matcher(sql).find()) {
                     System.out.println("  ⚠️  " + f.getFileName() + " contient des types propres à une base : préférer ${uuid}, ${instant}, "
-                            + "${boolean}, ${double}, ${bigint}, ${integer} (docs/OUTILS.md, migrations).");
+                            + "${boolean}, ${double}, ${bigint}, ${integer}, ${text} (docs/OUTILS.md, migrations).");
                 }
             }
         }
@@ -680,7 +680,7 @@ public class Hexa {
         Files.writeString(file, """
                 -- Une migration appliquée ne se modifie plus : en ajouter une nouvelle (ADR-0005).
                 -- Valable sur toutes les bases (./hexa db:use) : identifiants entre guillemets, en minuscules ; types communs
-                -- (VARCHAR(n), NUMERIC(p, s), DATE) ou ${uuid} ${instant} ${boolean} ${double} ${bigint} ${integer}.
+                -- (VARCHAR(n), NUMERIC(p, s), DATE) ou ${uuid} ${instant} ${boolean} ${double} ${bigint} ${integer} ${text}.
                 -- Nouvelle table : "created_at", "updated_at", "deleted_at" ${instant} et "created_by", "updated_by" VARCHAR(255) (ADR-0009).
 
                 """);

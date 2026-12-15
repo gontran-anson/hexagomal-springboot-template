@@ -125,7 +125,22 @@ class UserJpaAdapter extends JpaCrudAdapter<User, UserEntity, UUID> implements U
 
 **Verrouillage optimiste** ([ADR-0013](adr/0013-verrouillage-optimiste.md)) — une entité avec `@Version` (le
 générateur l'ajoute) refuse d'écraser une modification faite entre-temps : version périmée → `ConflictException`
-(409). Côté API : `ETag` sur `GET` / `PUT`, `If-Match` sur `PUT` (`ETags.of` / `ETags.version`).
+(409). Côté API : `ETag` sur `GET` / `PUT` / `PATCH`, `If-Match` sur `PUT` / `PATCH` (`ETags.of` / `ETags.version`).
+
+### `PATCH` : modification partielle
+
+Généré avec chaque module, au format JSON Merge Patch (RFC 7396). `MergePatch.apply(UserRequest.of(current), changes)`
+part de l'état actuel vu comme une requête complète, y remplace les champs envoyés (`null` efface), refuse un champ
+inconnu (400), puis valide comme `@Valid` (400 + `errors`). Le service reçoit ensuite un remplacement ordinaire :
+aucune règle métier à écrire deux fois. Sans `If-Match`, la version lue sert de contrôle : une modification
+concurrente entre la lecture et l'écriture donne 409.
+
+### `Idempotency-Key` : réessayer sans doublon
+
+`IdempotencyFilter` (socle) : un `POST` ou `PATCH` renvoyé avec la même clé dans les 24 h reçoit la réponse de la
+première sans être exécuté à nouveau (`Idempotent-Replayed: true`). La clé vaut pour un compte, une méthode et une
+URL ; même clé, autre corps → 422 ; première encore en cours → 409. Seule une réponse 2xx est gardée (table
+`idempotency_keys`, purgée toutes les heures). Rien à écrire dans les contrôleurs. Hors champ : `multipart/*`.
 
 **Suppression logique** ([ADR-0009](adr/0009-suppression-logique.md)) — `deleteById` ne détruit rien : Hibernate
 remplit `deleted_at` (`@SoftDelete` sur `AuditableEntity`) et toutes les lectures JPA ignorent ensuite la ligne.
@@ -138,6 +153,10 @@ Les références existantes vers elle restent valides ; une nouvelle référence
 **`AuditableEntity`** — superclasse de toute entité : `created_at` / `updated_at` remplis par Hibernate,
 `created_by` / `updated_by` (id du compte connecté, si l'outil auth est installé ; sinon `null`), `deleted_at` pour
 la suppression logique (la table doit avoir les cinq colonnes ; le générateur les ajoute).
+**Identifiants** : UUID version 7 (`Uuids.v7()`, RFC 9562), générés par le service à la création. Ils commencent
+par leur date de création : triés comme elle, ils s'insèrent en fin d'index de clé primaire au lieu de l'éparpiller
+(UUID aléatoire). Un secret (jeton) garde `UUID.randomUUID()`.
+
 `JpaCrudAdapter` trie par `createdAt, id` : sans ordre explicite, une base peut renvoyer les lignes dans un
 ordre différent d'une page à l'autre (doublons, trous).
 
@@ -151,14 +170,14 @@ public Transfer transfer(UUID from, UUID to, BigDecimal amount) {
     return transactions.inTransaction(() -> {
         accounts.save(accounts.get(from).debit(amount));
         accounts.save(accounts.get(to).credit(amount));
-        return transfers.save(new Transfer(UUID.randomUUID(), from, to, amount));
+        return transfers.save(new Transfer(Uuids.v7(), from, to, amount));
     });   // une exception n'importe où → rien n'est écrit, l'exception est relancée
 }
 ```
 
 - Adaptateur : `SpringTransactionAdapter` (transaction de la base). Un appel imbriqué rejoint la transaction en cours.
-- **Seule la base est annulée** : un message publié ou un fichier stocké pendant la transaction ne l'est pas.
-  Publier les messages **après** la transaction (en dehors du `inTransaction`).
+- **Seule la base est annulée** : un fichier stocké ou un e-mail envoyé pendant la transaction ne l'est pas.
+  Les messages (§8) passent par l'outbox : les publier **dans** la transaction, ils ne partent qu'une fois validée.
 - Test unitaire : `InMemoryTransactions` (domaine, `fake/`) compte les transactions validées / annulées.
 - Pas besoin pour un CRUD simple (une seule écriture).
 
@@ -377,7 +396,7 @@ ALTER TABLE "users" ADD COLUMN "phone" VARCHAR(32);
   démarrer) : on en ajoute une nouvelle.
 - **Une migration sert sur toutes les bases** : identifiants entre guillemets et en minuscules, types communs
   (`VARCHAR(n)`, `NUMERIC(p, s)`, `DATE`) ou variables `${uuid}`, `${instant}`, `${boolean}`, `${double}`,
-  `${bigint}`, `${integer}` que `DatabaseConfiguration` remplace par le type de la base connectée (table complète :
+  `${bigint}`, `${integer}`, `${text}` (texte long) que `DatabaseConfiguration` remplace par le type de la base connectée (table complète :
   [db/migration/README.md](../launcher/src/main/resources/db/migration/README.md)).
 - Le [générateur](GENERATEUR.md) écrit la migration `CREATE TABLE` de chaque module ; pour les autres :
   `./hexa migration:create add_phone_to_users` crée le fichier vide, correctement horodaté.

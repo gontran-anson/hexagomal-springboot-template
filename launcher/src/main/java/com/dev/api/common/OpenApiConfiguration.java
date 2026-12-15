@@ -9,6 +9,7 @@ import io.swagger.v3.oas.models.media.MapSchema;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.HeaderParameter;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.customizers.OperationCustomizer;
 import org.springdoc.core.providers.JavadocProvider;
@@ -17,6 +18,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +33,7 @@ import java.util.Map;
  * <ul>
  *   <li>l'en-tête : titre, version du {@code pom.xml}, et l'introduction {@code resources/openapi/introduction.md} ;</li>
  *   <li>le schéma commun des erreurs ({@code ProblemDetail}) ;</li>
+ *   <li>l'en-tête {@code Idempotency-Key} des {@code POST} et {@code PATCH} ({@link IdempotencyFilter}) ;</li>
  *   <li>le branchement de {@link OpenApiEnricher}, qui complète chaque opération (erreurs, exemples, en-têtes…).</li>
  * </ul>
  */
@@ -69,6 +73,21 @@ public class OpenApiConfiguration {
         return (operation, handler) -> {
             JavadocProvider javadoc = javadocProvider.getIfAvailable();
             return enricher.enrich(operation, handler, javadoc != null ? javadoc.getMethodJavadocThrows(handler.getMethod()) : Map.of());
+        };
+    }
+
+    @Bean
+    OperationCustomizer idempotencyKeyHeader() {
+        return (operation, handler) -> {
+            PostMapping post = handler.getMethodAnnotation(PostMapping.class);
+            boolean multipart = post != null && List.of(post.consumes()).stream().anyMatch(c -> c.startsWith("multipart/"));
+            if ((post != null && !multipart) || handler.hasMethodAnnotation(PatchMapping.class)) {
+                operation.addParametersItem(new HeaderParameter().name(IdempotencyFilter.HEADER).required(false)
+                        .description("Facultatif : une valeur unique par opération. Renvoyée avec la même requête dans les 24 h, "
+                                + "la réponse de la première est rejouée sans nouvelle exécution.")
+                        .schema(new StringSchema().maxLength(255).example("6f1d2b7e-0c6f-4e21-9a55-3f2a9c1e8b7d")));
+            }
+            return operation;
         };
     }
 

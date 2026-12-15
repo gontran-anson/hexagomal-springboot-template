@@ -27,6 +27,8 @@ curl -i http://localhost:8080/health
 | Montants | Nombres décimaux JSON (`9.99`), jamais de flottant arrondi côté serveur |
 | Création | `POST` → `201 Created`, URL de la ressource dans l'en-tête `Location` |
 | Modification | `PUT` = remplacement **complet** : tous les champs obligatoires sont renvoyés. Envoyer `If-Match` avec l'`ETag` lu (`GET`) : si la ressource a changé entre-temps → `409`, relire puis réessayer |
+| Modification partielle | `PATCH` ([JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396)) : seuls les champs envoyés changent, `null` efface un champ facultatif, champ inconnu → `400`. `If-Match` comme pour `PUT` |
+| Réessayer sans doublon | `POST` et `PATCH` acceptent `Idempotency-Key` (une valeur unique par opération, ex. un UUID, 255 caractères au plus). Renvoyée avec la même requête dans les 24 h : la réponse de la première est rejouée (en-tête `Idempotent-Replayed: true`), sans nouvelle exécution. Même clé avec un autre corps → `422` ; pendant que la première est en cours → `409`. Après une erreur, la même clé réessaie vraiment |
 | Suppression | `DELETE` → `204 No Content`. La ressource disparaît de l'API ; les données qui la citaient gardent son identifiant, mais on ne peut plus la citer à nouveau (`422`). Selon la relation, ce qui en dépend est supprimé aussi, ou la suppression est refusée (`409`) tant qu'il en reste |
 | Champs obligatoires | Marqués *required* dans chaque schéma ; absents ou vides → `400` |
 | Relations | Absentes par défaut : `?include=author,comments.author` les ajoute à la réponse (3 niveaux au plus, nom inconnu → `400`). Chaque relation a aussi sa sous-ressource paginée (`GET /users/{id}/posts`) |

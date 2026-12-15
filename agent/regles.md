@@ -31,10 +31,14 @@
   `deleted_at IS NULL` ; une unicité = index partiel `WHERE deleted_at IS NULL`.
 - Verrouillage optimiste (ADR-0013) : le modèle porte `Long version` (`null` = pas encore enregistré) ; une
   modification repart de la version lue (`new X(id, …, current.version())`), jamais de `null`.
+- Un nouvel enregistrement prend son id de `Uuids.v7()` (UUID v7, dans l'ordre de création) ; `UUID.randomUUID()`
+  reste pour un secret (jeton), qu'un v7 daterait.
+- `PATCH` passe par `MergePatch` puis le même `update` que `PUT` : une règle métier va dans le service, une seule
+  fois. Un champ ajouté à `XRequest` l'est aussi à `XRequest.of`. `Idempotency-Key` : géré par `IdempotencyFilter`.
 - Un changement de schéma = une **nouvelle** migration (`./hexa migration:create`) ; une migration appliquée est
   définitive et `ddl-auto` reste `validate` (ADR-0005). SQL portable : identifiants `"entre_guillemets"` en
   minuscules, types `VARCHAR(n)`, `NUMERIC(p, s)`, `DATE`, `${uuid}` `${instant}` `${boolean}` `${double}`
-  `${bigint}` `${integer}`.
+  `${bigint}` `${integer}` `${text}`.
 
 ## Relations (ADR-0012)
 

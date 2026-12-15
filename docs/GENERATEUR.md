@@ -8,7 +8,7 @@ toutes les règles de l'architecture :
 ./mvnw verify
 ```
 
-C'est tout : `POST/GET/PUT/DELETE /users` fonctionnent, sont documentés dans `/docs` (Javadoc générée, voir [API-DOC.md](API-DOC.md)), et testés.
+C'est tout : `POST/GET/PUT/PATCH/DELETE /users` fonctionnent, sont documentés dans `/docs` (Javadoc générée, voir [API-DOC.md](API-DOC.md)), et testés.
 
 > Le générateur est un fichier Java exécuté directement par le JDK (Java 11+) : rien à installer, et ça marche
 > à l'identique sous macOS, Linux et Windows. À lancer **depuis la racine du projet**.
@@ -69,6 +69,7 @@ Le package racine est détecté automatiquement (celui de la classe `@SpringBoot
 | GET | `/blog-posts?page=0&size=20&sort=-createdAt&title=…&include=…` | `listBlogPosts` | `200` page (`items`, `page`, `size`, `totalElements`, `totalPages`) ; filtres par champ : égalité (`String`, `Boolean`, `UUID`, `Integer`, `Long`, `LocalDate`, références) et bornes `…From` / `…To` (nombres, dates, `createdAt`) | `400` include ou tri inconnu |
 | GET | `/blog-posts/{id}?include=…` | `getBlogPost` | `200` + `ETag` (la version) | `400`, `404` |
 | PUT | `/blog-posts/{id}` (+ `If-Match: "3"` facultatif) | `updateBlogPost` | `200` (remplacement complet) + `ETag` | `400`, `404`, `409` version périmée, `422` |
+| PATCH | `/blog-posts/{id}` (+ `If-Match` facultatif) | `patchBlogPost` | `200` (seuls les champs envoyés changent) + `ETag` | `400`, `404`, `409`, `422` |
 | DELETE | `/blog-posts/{id}` | `deleteBlogPost` | `204` (suppression logique) | `404`, `409` (relation `restrict`) |
 
 Toutes les erreurs sont au format `application/problem+json` (voir [OUTILS.md](OUTILS.md#1-erreurs--exceptions-métier-et-controller-advice)).

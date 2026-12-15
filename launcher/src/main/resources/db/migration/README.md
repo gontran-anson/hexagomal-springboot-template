@@ -20,6 +20,7 @@ il vérifie au démarrage que les entités correspondent aux tables.
     | `${double}` | `Double` | `FLOAT(53)` | `FLOAT(53)` | `BINARY_DOUBLE` | `FLOAT(53)` |
     | `${bigint}` | `Long` | `BIGINT` | `BIGINT` | `NUMBER(19,0)` | `BIGINT` |
     | `${integer}` | `Integer` | `INTEGER` | `INTEGER` | `NUMBER(10,0)` | `INT` |
+    | `${text}` | `String` + `@JdbcTypeCode(SqlTypes.LONG32VARCHAR)`, `@Column(length = Integer.MAX_VALUE)` | `CLOB` / `TEXT` | `LONGTEXT` | `CLOB` | `VARCHAR(MAX)` |
 
-    (MariaDB : comme MySQL, sauf `${uuid}` = `UUID`. SQLite : `BLOB`, `TIMESTAMP`, `BOOLEAN`, `FLOAT`, `BIGINT`, `INTEGER`.)
+    (MariaDB : comme MySQL, sauf `${uuid}` = `UUID`. SQLite : `BLOB`, `TIMESTAMP`, `BOOLEAN`, `FLOAT`, `BIGINT`, `INTEGER`, `CLOB`.)
 - Créer une migration : `./hexa migration:create add_phone_to_users`.
