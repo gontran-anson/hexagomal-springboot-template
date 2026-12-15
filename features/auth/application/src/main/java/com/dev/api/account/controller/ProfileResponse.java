@@ -10,10 +10,11 @@ import java.util.Set;
  * @param code  identifiant. Ex. {@code editor}
  * @param name  nom affiché. Ex. {@code Rédacteur}
  * @param roles ses rôles. Ex. <code>["account:read"]</code>
+ * @param version version, augmentée à chaque modification : la renvoyer dans {@code If-Match}. Ex. {@code 0}
  */
-public record ProfileResponse(String code, String name, Set<String> roles) {
+public record ProfileResponse(String code, String name, Set<String> roles, Long version) {
 
     static ProfileResponse from(Profile p) {
-        return new ProfileResponse(p.code(), p.name(), p.roles());
+        return new ProfileResponse(p.code(), p.name(), p.roles(), p.version());
     }
 }

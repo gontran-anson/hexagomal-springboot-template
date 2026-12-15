@@ -66,6 +66,11 @@ public class InMemoryCrudPersistence<T, ID> implements CrudPersistencePort<T, ID
 
     @SuppressWarnings("unchecked")
     private static boolean matches(Object item, PageQuery.Filter filter) {
+        if (filter.operator() == PageQuery.Operator.SEARCH) {
+            String text = filter.values().get(0).toString().toLowerCase(java.util.Locale.ROOT);
+            return filter.fields().stream().map(f -> value(item, f))
+                    .anyMatch(v -> v != null && v.toString().toLowerCase(java.util.Locale.ROOT).contains(text));
+        }
         if (AUDIT.contains(filter.field())) return true;
         Object actual = value(item, filter.field());
         if (actual == null) return false;
@@ -74,6 +79,7 @@ public class InMemoryCrudPersistence<T, ID> implements CrudPersistencePort<T, ID
             case IN -> filter.values().stream().anyMatch(v -> value.compareTo(v) == 0);   // BigDecimal : 1.0 = 1.00
             case GTE -> value.compareTo(filter.values().get(0)) >= 0;
             case LTE -> value.compareTo(filter.values().get(0)) <= 0;
+            case SEARCH -> throw new IllegalStateException("traité plus haut");
         };
     }
 

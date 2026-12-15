@@ -112,6 +112,32 @@ class AccessControlTest extends FunctionalTest {
 
         assertThat(jdbc.queryForMap("SELECT \"created_by\", \"updated_by\" FROM \"profiles\" WHERE \"code\" = ?", code))
                 .containsEntry("created_by", admin).containsEntry("updated_by", admin);
+
+        send("PUT", "/profiles/" + code, """
+                {"name": "Auteurs", "roles": ["account:read"]}""");
+        var journal = jdbc.query("SELECT \"action\", \"changes\", \"changed_by\" FROM \"change_log\""
+                + " WHERE \"entity\" = 'profiles' AND \"entity_id\" = ? ORDER BY \"changed_at\", \"id\"",
+                (rs, i) -> java.util.Arrays.asList(rs.getString(1), rs.getString(2), rs.getString(3)), code);
+        assertThat(journal).extracting(row -> row.get(0)).containsExactly("CREATE", "UPDATE", "UPDATE");
+        assertThat(journal).extracting(row -> row.get(1)).contains("{\"name\":[\"Auteur\",\"Auteurs\"]}",
+                "{\"roles\":[[],[\"account:read\"]]}");
+        assertThat(journal.get(1).get(2)).isEqualTo(admin);
+    }
+
+    @Test
+    void a_profile_updated_from_a_stale_version_is_a_conflict() throws Exception {
+        String code = "p" + UUID.randomUUID().toString().substring(0, 8);
+        send("POST", "/profiles", """
+                {"code": "%s", "name": "Lecteur", "roles": []}""".formatted(code));
+        String etag = get("/profiles/" + code).raw().headers().firstValue("ETag").orElseThrow();
+
+        assertThat(put("/profiles/" + code, etag, "{\"name\": \"Lecteurs\", \"roles\": []}").status()).isEqualTo(200);
+        assertThat(put("/profiles/" + code, etag, "{\"name\": \"Autre\", \"roles\": []}").status()).isEqualTo(409);
+    }
+
+    private Reply put(String path, String ifMatch, String body) throws Exception {
+        return send(request(path).header("Content-Type", "application/json").header("If-Match", ifMatch)
+                .PUT(java.net.http.HttpRequest.BodyPublishers.ofString(body)));
     }
 
     @Test
@@ -125,6 +151,8 @@ class AccessControlTest extends FunctionalTest {
 
         assertThat(send("POST", "/accounts", """
                 {"email": "%s", "profiles": ["user"]}""".formatted(email)).status()).isEqualTo(409);
+        assertThat(get("/accounts?size=100&q=" + email.substring(5, 20).toUpperCase()).body().get("items").get(0).get("id").asString())
+                .isEqualTo(id);
         assertThat(send("POST", "/accounts", """
                 {"email": "x%s", "profiles": ["nope"]}""".formatted(email)).status()).isEqualTo(422);
 

@@ -59,7 +59,8 @@ public class GenerateModule {
             "float", "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native", "new",
             "package", "private", "protected", "public", "return", "short", "static", "strictfp", "super", "switch",
             "synchronized", "this", "throw", "throws", "transient", "try", "void", "volatile", "while", "record", "var",
-            "yield", "true", "false", "null", "command", "model", "entity", "request", "page", "size", "sort", "include", "version", "createdAt", "updatedAt");
+            "yield", "true", "false", "null", "command", "model", "entity", "request", "page", "size", "sort", "include", "version", "createdAt", "updatedAt",
+            "createdBy", "updatedBy", "audit");
 
     /**
      * @param ref      le modèle référencé ({@code User}), ou {@code null} pour un champ simple
@@ -247,6 +248,8 @@ public class GenerateModule {
         String open = fields.size() > 3 ? "\n        " : "";
         vars.put("recordParams", open + join(fields, f -> f.type() + " " + f.name(), wrap));
         vars.put("versionParam", wrap + "Long version");
+        vars.put("auditParam", wrap + "Audit audit");
+        vars.put("auditFields", wrap + "Instant createdAt" + wrap + "String createdBy" + wrap + "Instant updatedAt" + wrap + "String updatedBy");
         vars.put("validatedParams", open + join(fields, f -> (f.optional() ? "" : "@" + f.t().constraint() + " ") + f.type() + " " + f.name(), wrap));
         vars.put("args", join(fields, Field::name, ", "));
         vars.put("commandArgs", join(fields, f -> "command." + f.name() + "()", ", "));
@@ -328,6 +331,13 @@ public class GenerateModule {
                 }
             }
         }
+        List<String> texts = fields.stream().filter(f -> f.ref() == null && f.type().equals("String")).map(Field::name).toList();
+        if (!texts.isEmpty()) {
+            if (!names.add("q")) fail("Champ « q » : nom réservé à la recherche de la liste (renommez-le).");
+            params.add("@RequestParam(required = false) String q");
+            docs.add("@param q recherche : texte contenu dans " + String.join(", ", texts) + " (sans tenir compte de la casse). Ex. {@code exam}");
+            query.append("\n                .search(q, ").append(join(texts, n -> "\"" + n + "\"", ", ")).append(")");
+        }
         params.add("@RequestParam(required = false) String include");
         List<String> sortable = new ArrayList<>(fields.stream().map(Field::name).toList());
         sortable.addAll(List.of("createdAt", "updatedAt"));
@@ -337,6 +347,7 @@ public class GenerateModule {
         vars.put("sortable", join(sortable, n -> "\"" + n + "\"", ", "));
         vars.put("sortDoc", String.join(", ", sortable));
         // Test fonctionnel : filtre sur le premier champ à égalité (hors référence), avec sa valeur d'exemple.
+        vars.put("searchParam", texts.isEmpty() ? "" : "&q=XAMPL");   // « example », valeur d'exemple d'un texte
         vars.put("filterParam", fields.stream().filter(f -> f.ref() == null && IN_TYPES.contains(f.type())).findFirst()
                 .map(f -> "&" + f.name() + "=" + f.t().jsonSample().replace("\"", "")).orElse(""));
     }
@@ -424,15 +435,17 @@ public class GenerateModule {
                  *
                  * {@code version} : {@code null} tant qu'il n'est pas enregistré, puis augmentée à chaque modification ;
                  * enregistrer une version périmée → {@code ConflictException} (verrouillage optimiste).
+                 * {@code audit} : qui l'a créé et modifié, et quand (rempli par la base ; {@code null} → {@link Audit#NONE}).
                  */
-                public record {{M}}(UUID id, {{recordParams}}{{versionParam}}) {
+                public record {{M}}(UUID id, {{recordParams}}{{versionParam}}{{auditParam}}) {
 
                     public {{M}} {
                         Objects.requireNonNull(id, "id");
+                        audit = audit == null ? Audit.NONE : audit;
                 {{requireNonNull}}
                     }
                 }
-                """, imports(true, "java.util.Objects", "java.util.UUID"));
+                """, imports(true, "java.util.Objects", "java.util.UUID", "{{BASE}}.common.model.Audit"));
     }
 
     String servicePort() {
@@ -522,7 +535,7 @@ public class GenerateModule {
 
                     @Override
                     public {{M}} create(Command command) {
-                {{refChecks}}        return {{ms}}.save(new {{M}}(Uuids.v7(), {{commandArgs}}, null));
+                {{refChecks}}        return {{ms}}.save(new {{M}}(Uuids.v7(), {{commandArgs}}, null, null));
                     }
 
                     @Override
@@ -541,7 +554,7 @@ public class GenerateModule {
                         if (version != null && !version.equals(current.version())) {
                             throw new ConflictException("{{M}} " + id + " has changed: version " + current.version() + ", not " + version);
                         }
-                {{selfChecks}}{{refChecks}}        return {{ms}}.save(new {{M}}(id, {{commandArgs}}, current.version()));
+                {{selfChecks}}{{refChecks}}        return {{ms}}.save(new {{M}}(id, {{commandArgs}}, current.version(), current.audit()));
                     }
 
                     @Override
@@ -600,7 +613,7 @@ public class GenerateModule {
                         if (model.version() != null && !model.version().equals(current)) {
                             throw new ConflictException("{{M}} " + model.id() + " has changed");
                         }
-                        return super.save(new {{M}}(model.id(), {{modelArgs}}, model.version() == null ? 0L : model.version() + 1));
+                        return super.save(new {{M}}(model.id(), {{modelArgs}}, model.version() == null ? 0L : model.version() + 1, model.audit()));
                     }
                 {{fakeFinders}}}
                 """.replace("{{fakeFinders}}", join(refFields, f -> """
@@ -637,7 +650,7 @@ public class GenerateModule {
 
                     @Test
                     void list_by_%1$s_returns_its_{{ms}}() {
-                        {{M}} created = {{ms}}.save(new {{M}}(UUID.randomUUID(), %3$s, null));
+                        {{M}} created = {{ms}}.save(new {{M}}(UUID.randomUUID(), %3$s, null, null));
 
                         assertThat(service.listBy%2$s(List.of(KNOWN_REFERENCE))).containsExactly(created);
                         assertThat(service.listBy%2$s(List.of(KNOWN_REFERENCE), PageQuery.of(0, 10)).items()).containsExactly(created);
@@ -787,11 +800,11 @@ public class GenerateModule {
                     }
 
                     static {{M}}Entity from({{M}} model) {
-                        return new {{M}}Entity(model.id(), {{modelArgs}}, model.version());
+                        return new {{M}}Entity(model.id(), {{modelArgs}}, model.version()).keeping(model.audit());
                     }
 
                     {{M}} toModel() {
-                        return new {{M}}(id, {{args}}, version);
+                        return new {{M}}(id, {{args}}, version, audit());
                     }
                 }
                 """, imports(true, "{{BASE}}.common.adapter.persistence.AuditableEntity", "{{BASE}}.{{pkg}}.model.{{M}}",
@@ -944,9 +957,14 @@ public class GenerateModule {
                 + join(fields, f -> "\n * @param " + f.name() + (f.ref() != null ? " identifiant du " + f.ref() + " référencé." : "")
                 + " Ex. {@code " + docExample(f) + "}", "")
                 + "\n * @param version version, augmentée à chaque modification : la renvoyer dans {@code If-Match} pour modifier. Ex. {@code 0}"
+                + "\n * @param createdAt date de création. Ex. {@code 2026-01-31T10:00:00Z}"
+                + "\n * @param createdBy identifiant du compte qui l'a créé (absent sans authentification). Ex. {@code " + SAMPLE_ID + "}"
+                + "\n * @param updatedAt date de la dernière modification. Ex. {@code 2026-01-31T10:00:00Z}"
+                + "\n * @param updatedBy identifiant du compte qui l'a modifié en dernier. Ex. {@code " + SAMPLE_ID + "}"
                 + join(refFields, f -> "\n * @param " + f.relation() + " le " + f.ref() + " référencé, présent si inclus ({@code ?include="
                 + f.relation() + "})", "");
-        List<String> extra = new ArrayList<>(List.of("{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID", "java.util.function.Function"));
+        List<String> extra = new ArrayList<>(List.of("{{BASE}}.{{pkg}}.model.{{M}}", "java.util.UUID", "java.util.function.Function",
+                "java.time.Instant"));
         if (!refFields.isEmpty()) extra.add("com.fasterxml.jackson.annotation.JsonInclude");
         for (String r : refModels) extra.add("{{BASE}}." + r.toLowerCase() + ".controller." + r + "Response");
         return render("""
@@ -961,13 +979,14 @@ public class GenerateModule {
                  *
                 {{responseParams}}
                  */
-                public record {{M}}Response(UUID id, {{recordParams}}{{versionParam}}{{relationFields}}
+                public record {{M}}Response(UUID id, {{recordParams}}{{versionParam}}{{auditFields}}{{relationFields}}
                         // hexa:anchor relation-fields
                 ) {
 
                     @SuppressWarnings("unchecked")
                     static {{M}}Response from({{M}} model, Function<String, Object> relations) {
-                        return new {{M}}Response(model.id(), {{modelArgs}}, model.version(){{relationValues}}
+                        return new {{M}}Response(model.id(), {{modelArgs}}, model.version(), model.audit().createdAt(),
+                                model.audit().createdBy(), model.audit().updatedAt(), model.audit().updatedBy(){{relationValues}}
                                 // hexa:anchor relation-values
                         );
                     }
@@ -1377,6 +1396,7 @@ public class GenerateModule {
 
                         Reply fetched = get(PATH + "/" + id);
                         assertThat(fetched.status()).isEqualTo(200);
+                        assertThat(fetched.body().hasNonNull("createdAt")).as("createdAt").isTrue();
                         for (String field : FIELDS) {
                             assertThat(fetched.body().get(field)).as(field).isEqualTo(expected.get(field));
                         }
@@ -1414,7 +1434,7 @@ public class GenerateModule {
                     void the_list_filters_and_sorts() throws Exception {
                         String id = createOne(this);
 
-                        Reply found = get(PATH + "?size=100&sort=-createdAt&createdAtFrom=2000-01-01T00:00:00Z{{filterParam}}");
+                        Reply found = get(PATH + "?size=100&sort=-createdAt&createdAtFrom=2000-01-01T00:00:00Z{{filterParam}}{{searchParam}}");
                         assertThat(found.status()).as(found.raw().body()).isEqualTo(200);
                         assertThat(found.body().get("items").get(0).get("id").asString()).isEqualTo(id);
                         assertThat(get(PATH + "?createdAtTo=2000-01-01T00:00:00Z").body().get("totalElements").asLong()).isZero();
@@ -2480,7 +2500,7 @@ public class GenerateModule {
             if (!header.find()) fail("En-tête du record " + b.M() + " introuvable (modifié à la main ?).");
             List<String> samples = new ArrayList<>();
             for (String component : header.group(1).split(",")) {
-                if (component.trim().equals("Long version")) continue;   // verrouillage optimiste : null (nouveau)
+                if (component.trim().equals("Long version") || component.trim().equals("Audit audit")) continue;   // null (nouveau)
                 String type = component.trim().split("\\s+")[0];
                 Type t = TYPES.get(type);
                 if (t == null) fail(b.M() + " : type « " + type + " » non pris en charge par le test généré — à écrire à la main.");
@@ -2548,7 +2568,7 @@ public class GenerateModule {
                                 new {{A}}{{Name}}Service(links, new InMemory{{A}}Persistence().knowing({{a}}Id), {{bs}});
 
                         private {{B}} new{{B}}() {
-                            return {{bs}}.save(new {{B}}(UUID.randomUUID(), SAMPLES, null));
+                            return {{bs}}.save(new {{B}}(UUID.randomUUID(), SAMPLES, null, null));
                         }
 
                         @Test

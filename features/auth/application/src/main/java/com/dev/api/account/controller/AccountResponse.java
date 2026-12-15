@@ -15,11 +15,12 @@ import java.util.UUID;
  * @param status        {@code ACTIVE} ou {@code DISABLED}. Ex. {@code ACTIVE}
  * @param emailVerified l'adresse a été confirmée. Ex. {@code true}
  * @param profiles      ses profils. Ex. <code>["user"]</code>
+ * @param version       version, augmentée à chaque modification : la renvoyer dans {@code If-Match}. Ex. {@code 0}
  */
 public record AccountResponse(UUID id, String email, String displayName, AccountStatus status, boolean emailVerified,
-                              Set<String> profiles) {
+                              Set<String> profiles, Long version) {
 
     static AccountResponse from(Account a) {
-        return new AccountResponse(a.id(), a.email(), a.displayName(), a.status(), a.emailVerified(), a.profiles());
+        return new AccountResponse(a.id(), a.email(), a.displayName(), a.status(), a.emailVerified(), a.profiles(), a.version());
     }
 }

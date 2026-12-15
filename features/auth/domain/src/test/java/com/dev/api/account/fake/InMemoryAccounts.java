@@ -7,6 +7,7 @@ import com.dev.api.account.port.spi.AccountPersistencePort;
 import com.dev.api.account.port.spi.IdentityProviderPort;
 import com.dev.api.account.port.spi.ProfilePersistencePort;
 import com.dev.api.account.port.spi.RolePersistencePort;
+import com.dev.api.common.exception.ConflictException;
 import com.dev.api.common.fake.InMemoryCrudPersistence;
 import com.dev.api.common.model.PageQuery;
 
@@ -37,13 +38,28 @@ public final class InMemoryAccounts {
         @Override public long countActiveWithProfile(String profile) {
             return all().stream().filter(a -> a.active() && a.profiles().contains(profile)).count();
         }
+
+        /** Comme la base : version périmée → 409 ; version augmentée à chaque enregistrement. */
+        @Override public Account save(Account a) {
+            Long current = findById(a.id()).map(Account::version).orElse(null);
+            if (a.version() != null && !a.version().equals(current)) throw new ConflictException("Account " + a.id() + " has changed");
+            return super.save(new Account(a.id(), a.email(), a.displayName(), a.status(), a.externalId(), a.emailVerified(),
+                    a.profiles(), a.grantedRoles(), a.revokedRoles(), a.version() == null ? 0L : a.version() + 1));
+        }
     }
 
     public static class Profiles extends InMemoryCrudPersistence<Profile, String> implements ProfilePersistencePort {
         public Profiles() {
             super(Profile::code);
-            save(new Profile(Profile.ADMIN, "Administrateur", Set.of("account:read", "account:write", "access:read", "access:write")));
-            save(new Profile("user", "Utilisateur", Set.of()));
+            save(new Profile(Profile.ADMIN, "Administrateur", Set.of("account:read", "account:write", "access:read", "access:write"), null));
+            save(new Profile("user", "Utilisateur", Set.of(), null));
+        }
+
+        /** Comme la base : version périmée → 409 ; version augmentée à chaque enregistrement. */
+        @Override public Profile save(Profile p) {
+            Long current = findById(p.code()).map(Profile::version).orElse(null);
+            if (p.version() != null && !p.version().equals(current)) throw new ConflictException("Profile " + p.code() + " has changed");
+            return super.save(new Profile(p.code(), p.name(), p.roles(), p.version() == null ? 0L : p.version() + 1));
         }
     }
 

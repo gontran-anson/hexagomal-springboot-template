@@ -16,6 +16,7 @@ CREATE TABLE "roles" (
 CREATE TABLE "profiles" (
     "code" VARCHAR(64) PRIMARY KEY,
     "name" VARCHAR(255) NOT NULL,
+    "version" ${bigint} DEFAULT 0 NOT NULL,
     "created_at" ${instant},
     "updated_at" ${instant},
     "created_by" VARCHAR(255),
@@ -36,6 +37,7 @@ CREATE TABLE "accounts" (
     "status" VARCHAR(16) NOT NULL,
     "external_id" VARCHAR(255),
     "email_verified" ${boolean} NOT NULL,
+    "version" ${bigint} DEFAULT 0 NOT NULL,
     "created_at" ${instant},
     "updated_at" ${instant},
     "created_by" VARCHAR(255),

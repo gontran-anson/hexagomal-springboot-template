@@ -1,5 +1,6 @@
 package com.dev.api.common.adapter.persistence;
 
+import com.dev.api.common.model.Audit;
 import jakarta.persistence.Column;
 import jakarta.persistence.EntityListeners;
 import jakarta.persistence.MappedSuperclass;
@@ -61,5 +62,25 @@ public abstract class AuditableEntity {
 
     public String getUpdatedBy() {
         return updatedBy;
+    }
+
+    /** Dates et auteurs, pour le modèle du domaine. */
+    protected Audit audit() {
+        return new Audit(createdAt, createdBy, updatedAt, updatedBy);
+    }
+
+    /**
+     * Reprend les dates et auteurs du modèle ({@code from(model)}) : un enregistrement ne les remet pas à {@code null},
+     * et une modification sans changement reste sans effet. Hibernate et Spring Data mettent à jour les valeurs.
+     */
+    @SuppressWarnings("unchecked")
+    protected <E extends AuditableEntity> E keeping(Audit audit) {
+        if (audit != null) {
+            createdAt = audit.createdAt();
+            createdBy = audit.createdBy();
+            updatedAt = audit.updatedAt();
+            updatedBy = audit.updatedBy();
+        }
+        return (E) this;
     }
 }

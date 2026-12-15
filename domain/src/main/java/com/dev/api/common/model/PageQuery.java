@@ -12,7 +12,8 @@ import java.util.List;
  * <pre>{@code
  * PageQuery.of(0, 20).sortedBy(List.of(Order.desc("createdAt")))
  *         .in("status", List.of("open", "late"))           // status IN (…)
- *         .between("amount", min, max);                     // amount >= min AND amount <= max
+ *         .between("amount", min, max)                      // amount >= min AND amount <= max
+ *         .search(q, "title", "summary");                   // title ou summary contient q (sans casse)
  * }</pre>
  * Un champ est le nom Java du modèle ({@code authorId}, {@code createdAt}) : l'appelant (le contrôleur) n'en accepte
  * que de connus. Sans ordre : du plus ancien au plus récent ; l'ordre reste stable entre deux pages.
@@ -51,6 +52,15 @@ public record PageQuery(int page, int size, List<Order> sort, List<Filter> filte
         return to == null ? query : query.with(new Filter(field, Operator.LTE, List.of(to)));
     }
 
+    /**
+     * Recherche simple : l'un des {@code fields} (texte) contient {@code text}, sans tenir compte de la casse.
+     * Sans texte ({@code null} ou blanc), pas de filtre. Sur une grosse table, ne profite d'aucun index : au-delà,
+     * un moteur de recherche plein texte.
+     */
+    public PageQuery search(String text, String... fields) {
+        return text == null || text.isBlank() ? this : with(new Filter(String.join(",", fields), Operator.SEARCH, List.of(text.strip())));
+    }
+
     private PageQuery with(Filter filter) {
         List<Filter> all = new ArrayList<>(filters);
         all.add(filter);
@@ -67,8 +77,17 @@ public record PageQuery(int page, int size, List<Order> sort, List<Filter> filte
         }
     }
 
-    public enum Operator { IN, GTE, LTE }
+    public enum Operator { IN, GTE, LTE, SEARCH }
 
-    /** {@code IN} : une ou plusieurs valeurs ; {@code GTE} / {@code LTE} : une seule, comparable. */
-    public record Filter(String field, Operator operator, List<?> values) {}
+    /**
+     * {@code IN} : une ou plusieurs valeurs ; {@code GTE} / {@code LTE} : une seule, comparable ;
+     * {@code SEARCH} : le texte cherché, dans les champs {@link #fields()}.
+     */
+    public record Filter(String field, Operator operator, List<?> values) {
+
+        /** {@code SEARCH} porte plusieurs champs, séparés par des virgules. */
+        public List<String> fields() {
+            return List.of(field.split(","));
+        }
+    }
 }

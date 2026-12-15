@@ -29,6 +29,10 @@ modèle. Les droits effectifs sont en cache (`CachePort`) et recalculés dès qu
 
 Garde-fous : le dernier administrateur actif ne peut être ni désactivé, ni supprimé, ni privé du profil `admin`.
 
+Comptes et profils ont une version (verrouillage optimiste, ADR-0013) : `ETag` sur `GET` et `PUT`, `If-Match`
+facultatif sur `PUT /accounts/{id}` et `PUT /profiles/{code}` ; deux modifications concurrentes → `409`. Leurs
+modifications sont notées dans le journal `change_log` (`@Journaled`) : qui a donné quel droit, et quand.
+
 ## Protéger un endpoint
 
 Par défaut **tout demande un compte connecté**, sauf `app.auth.public-paths` (`/ping`, `/health`, `/docs`…).
@@ -153,8 +157,8 @@ changer : `anonymous()` (sans jeton), `as(token)`, `TestAuthentication.userToken
 
 ## Pas encore là
 
-OIDC générique (autre fournisseur que Keycloak) et serveur OAuth2/SSO maison ; journal d'audit en base
-(aujourd'hui : les journaux) ; verrouillage par rôle des modules générés **avant** l'ajout de l'outil (à la main :
+OIDC générique (autre fournisseur que Keycloak) et serveur OAuth2/SSO maison ; lecture du journal
+`change_log` par l'API ; verrouillage par rôle des modules générés **avant** l'ajout de l'outil (à la main :
 `@PreAuthorize` + migration qui insère les rôles).
 
 Retirer l'outil : retirer d'abord les `@PreAuthorize` des modules (sinon ils ne compilent plus) ; les migrations

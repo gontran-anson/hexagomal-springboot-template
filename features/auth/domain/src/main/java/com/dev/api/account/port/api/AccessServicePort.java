@@ -20,8 +20,8 @@ public interface AccessServicePort {
 
     Page<Profile> listProfiles(PageQuery query);
 
-    /** Inconnu → 404 ; rôle inconnu → 422. */
-    Profile updateProfile(String code, ProfileCommand command);
+    /** Inconnu → 404 ; rôle inconnu → 422 ; {@code version} attendue ({@code null} : pas de contrôle) périmée → 409. */
+    Profile updateProfile(String code, ProfileCommand command, Long version);
 
     /** Inconnu → 404 ; {@code admin} → 422. Les comptes qui l'avaient perdent ses rôles. */
     void deleteProfile(String code);

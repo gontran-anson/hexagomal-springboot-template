@@ -2,6 +2,7 @@ package com.dev.api.account.adapter;
 
 import com.dev.api.account.model.Profile;
 import com.dev.api.common.adapter.persistence.AuditableEntity;
+import com.dev.api.common.adapter.persistence.Journaled;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -10,11 +11,13 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
 import java.util.HashSet;
 import java.util.Set;
 
 @Entity
+@Journaled   // qui a changé quels droits, et quand : le journal le garde (change_log)
 @Table(name = "profiles")
 class ProfileEntity extends AuditableEntity {
 
@@ -30,6 +33,10 @@ class ProfileEntity extends AuditableEntity {
     @Column(name = "role_code")
     private Set<String> roles = new HashSet<>();
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     protected ProfileEntity() {
         // requis par JPA
     }
@@ -39,10 +46,11 @@ class ProfileEntity extends AuditableEntity {
         e.id = p.code();
         e.name = p.name();
         e.roles = new HashSet<>(p.roles());
+        e.version = p.version();
         return e;
     }
 
     Profile toModel() {
-        return new Profile(id, name, roles);
+        return new Profile(id, name, roles, version);
     }
 }

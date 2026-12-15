@@ -26,6 +26,7 @@ curl -i http://localhost:8080/health
 | Durées | ISO-8601 (`PT1H30M` = 1 h 30) |
 | Montants | Nombres décimaux JSON (`9.99`), jamais de flottant arrondi côté serveur |
 | Création | `POST` → `201 Created`, URL de la ressource dans l'en-tête `Location` |
+| Historique | Chaque ressource porte `createdAt` / `updatedAt` et l'identifiant du compte auteur, `createdBy` / `updatedBy` |
 | Modification | `PUT` = remplacement **complet** : tous les champs obligatoires sont renvoyés. Envoyer `If-Match` avec l'`ETag` lu (`GET`) : si la ressource a changé entre-temps → `409`, relire puis réessayer |
 | Modification partielle | `PATCH` ([JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396)) : seuls les champs envoyés changent, `null` efface un champ facultatif, champ inconnu → `400`. `If-Match` comme pour `PUT` |
 | Réessayer sans doublon | `POST` et `PATCH` acceptent `Idempotency-Key` (une valeur unique par opération, ex. un UUID, 255 caractères au plus). Renvoyée avec la même requête dans les 24 h : la réponse de la première est rejouée (en-tête `Idempotent-Replayed: true`), sans nouvelle exécution. Même clé avec un autre corps → `422` ; pendant que la première est en cours → `409`. Après une erreur, la même clé réessaie vraiment |
@@ -57,6 +58,7 @@ GET /users?sort=-createdAt,email&age=30,31&createdAtFrom=2026-01-01T00:00:00Z
 | `sort` | Champs séparés par des virgules, `-` devant pour décroissant. Sans `sort` : du plus ancien au plus récent. Champ inconnu → `400` |
 | `<champ>` | Égal à l'une des valeurs (séparées par des virgules) |
 | `<champ>From` / `<champ>To` | Bornes incluses (nombres, dates : `2026-01-31`, instants : `2026-01-31T10:00:00Z`) |
+| `q` | Recherche : texte contenu dans l'un des champs texte, sans tenir compte de la casse (chaque liste dit lesquels) |
 
 Les filtres se combinent (ET).
 
@@ -93,6 +95,7 @@ Toutes les erreurs ont le même format, [RFC 9457 *Problem Details*](https://www
 | `404` | La ressource n'existe pas (ou plus) | Vérifier l'identifiant |
 | `409` | Conflit avec l'état actuel : doublon, opération déjà en cours | Relire l'état, puis réessayer ou renoncer |
 | `413` | Corps ou fichier trop gros | Réduire la taille |
+| `429` | Trop de requêtes en une minute (en-têtes `RateLimit-Limit` et `RateLimit-Remaining` sur chaque réponse) | Attendre `Retry-After` secondes |
 | `422` | Requête valide, mais refusée par une règle métier (`detail` explique laquelle) | Ne pas réessayer telle quelle |
 | `500` | Erreur inattendue côté serveur. Le détail n'est jamais exposé ; il est dans les journaux. | Réessayer plus tard, signaler si persistant |
 | `503` | Le service ou l'une de ses dépendances est indisponible (`/health`) | Réessayer plus tard |

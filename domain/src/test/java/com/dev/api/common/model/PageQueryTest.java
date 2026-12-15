@@ -22,9 +22,19 @@ class PageQueryTest {
 
     @Test
     void empty_filters_are_ignored() {
-        PageQuery query = PageQuery.of(0, 10).in("status", null).in("status", List.of()).between("amount", null, null);
+        PageQuery query = PageQuery.of(0, 10).in("status", null).in("status", List.of()).between("amount", null, null)
+                .search(null, "title").search("  ", "title");
 
         assertThat(query.filters()).isEmpty();
+    }
+
+    @Test
+    void search_spans_its_fields() {
+        PageQuery.Filter search = PageQuery.of(0, 10).search(" exam ", "title", "summary").filters().get(0);
+
+        assertThat(search.operator()).isEqualTo(PageQuery.Operator.SEARCH);
+        assertThat(search.fields()).containsExactly("title", "summary");
+        assertThat(search.values()).isEqualTo(List.of("exam"));
     }
 
     @Test

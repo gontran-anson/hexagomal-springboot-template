@@ -27,7 +27,7 @@ public final class AccessService implements AccessServicePort {
     @Override
     public Profile createProfile(String code, ProfileCommand command) {
         if (profiles.existsById(code)) throw new ConflictException("profile already exists: " + code);
-        return save(code, command);
+        return save(code, command, null);
     }
 
     @Override
@@ -41,9 +41,12 @@ public final class AccessService implements AccessServicePort {
     }
 
     @Override
-    public Profile updateProfile(String code, ProfileCommand command) {
-        getProfile(code);
-        return save(code, command);
+    public Profile updateProfile(String code, ProfileCommand command, Long version) {
+        Profile current = getProfile(code);
+        if (version != null && !version.equals(current.version())) {
+            throw new ConflictException("Profile " + code + " has changed: version " + current.version() + ", not " + version);
+        }
+        return save(code, command, current.version());
     }
 
     @Override
@@ -59,11 +62,11 @@ public final class AccessService implements AccessServicePort {
         return roles.findAll(query);
     }
 
-    private Profile save(String code, ProfileCommand command) {
+    private Profile save(String code, ProfileCommand command, Long version) {
         for (String role : command.roles()) {
             if (!roles.existsById(role)) throw new BusinessRuleException("unknown role: " + role);
         }
-        Profile saved = profiles.save(new Profile(code, command.name(), command.roles()));
+        Profile saved = profiles.save(new Profile(code, command.name(), command.roles(), version));
         rolesCache.clear();                                 // les droits de tous ses comptes changent
         return saved;
     }

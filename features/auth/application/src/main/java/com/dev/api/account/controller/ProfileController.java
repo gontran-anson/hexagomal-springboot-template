@@ -2,6 +2,7 @@ package com.dev.api.account.controller;
 
 import com.dev.api.account.model.Profile;
 import com.dev.api.account.port.api.AccessServicePort;
+import com.dev.api.common.controller.ETags;
 import com.dev.api.common.controller.PageResponse;
 import com.dev.api.common.exception.BusinessRuleException;
 import com.dev.api.common.exception.ConflictException;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -76,28 +78,37 @@ public class ProfileController {
      *
      * @param code code du profil. Ex. {@code editor}
      * @return le profil
+     * @header ETag sa version, à renvoyer dans {@code If-Match} pour le modifier
      * @throws NotFoundException aucun profil avec ce code
      */
     @GetMapping("/{code}")
     @PreAuthorize("hasAuthority('access:read')")
-    public ProfileResponse getProfile(@PathVariable String code) throws NotFoundException {
-        return ProfileResponse.from(access.getProfile(code));
+    public ResponseEntity<ProfileResponse> getProfile(@PathVariable String code) throws NotFoundException {
+        Profile found = access.getProfile(code);
+        return ResponseEntity.ok().eTag(ETags.of(found.version())).body(ProfileResponse.from(found));
     }
 
     /**
      * Modifier un profil.
      *
+     * Avec {@code If-Match} (l'{@code ETag} lu), refusé si le profil a changé depuis.
+     *
      * @param code    code du profil. Ex. {@code editor}
+     * @param ifMatch facultatif, recommandé : la version lue (en-tête {@code ETag}). Ex. {@code "0"}
      * @param request nom et rôles
      * @return le profil modifié
+     * @header ETag sa nouvelle version
      * @throws NotFoundException     aucun profil avec ce code
      * @throws BusinessRuleException rôle inconnu
+     * @throws ConflictException     le profil a changé depuis la version {@code If-Match} (relire, puis réessayer)
      */
     @PutMapping("/{code}")
     @PreAuthorize("hasAuthority('access:write')")
-    public ProfileResponse updateProfile(@PathVariable String code, @Valid @RequestBody ProfileRequest request)
-            throws NotFoundException, BusinessRuleException {
-        return ProfileResponse.from(access.updateProfile(code, request.toCommand()));
+    public ResponseEntity<ProfileResponse> updateProfile(@PathVariable String code,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
+            @Valid @RequestBody ProfileRequest request) throws NotFoundException, BusinessRuleException, ConflictException {
+        Profile updated = access.updateProfile(code, request.toCommand(), ETags.version(ifMatch));
+        return ResponseEntity.ok().eTag(ETags.of(updated.version())).body(ProfileResponse.from(updated));
     }
 
     /**

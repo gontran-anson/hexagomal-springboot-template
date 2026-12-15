@@ -1,5 +1,11 @@
 package com.dev.api.common;
 
+import com.dev.api.common.adapter.persistence.ChangeLog;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.event.service.spi.EventListenerRegistry;
+import org.hibernate.event.spi.EventType;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -41,6 +47,19 @@ public class DatabaseConfiguration {
                                              String text) {
         return Map.of("uuid", uuid, "instant", instant, "boolean", bool, "double", dbl, "bigint", bigint, "integer", integer,
                 "text", text);
+    }
+
+    /** Journal des modifications ({@code @Journaled}) : branche {@link ChangeLog} sur les événements d'Hibernate. */
+    @Bean
+    SmartInitializingSingleton changeLogListeners(EntityManagerFactory entityManagers, ChangeLog changeLog) {
+        return () -> {
+            EventListenerRegistry events = entityManagers.unwrap(SessionFactoryImplementor.class)
+                    .getServiceRegistry().requireService(EventListenerRegistry.class);
+            events.appendListeners(EventType.POST_INSERT, changeLog);
+            events.appendListeners(EventType.POST_UPDATE, changeLog);
+            events.appendListeners(EventType.POST_DELETE, changeLog);
+            events.appendListeners(EventType.POST_COLLECTION_UPDATE, changeLog);
+        };
     }
 
     @Bean

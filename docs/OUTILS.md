@@ -91,6 +91,9 @@ La taille maximale (100) empêche un client de charger une table entière en une
 - Le générateur expose, pour chaque champ, un filtre d'égalité (`?email=a,b`) et/ou des bornes
   (`?ageFrom=18&ageTo=30`), plus `createdAtFrom` / `createdAtTo`. Un filtre fréquent sur une grosse table :
   `./hexa index:add User email`.
+- Recherche `?q=` : `.search(q, "title", "summary")`, « contient », sans casse, sur les champs texte (le générateur
+  la met dès qu'il y en a un). Aucun index n'aide un « contient » : au-delà de quelques centaines de milliers de
+  lignes, un moteur plein texte (PostgreSQL `tsvector`, OpenSearch).
 
 ## 3. CRUD : `CrudPersistencePort` et `JpaCrudAdapter`
 
@@ -153,6 +156,15 @@ Les références existantes vers elle restent valides ; une nouvelle référence
 **`AuditableEntity`** — superclasse de toute entité : `created_at` / `updated_at` remplis par Hibernate,
 `created_by` / `updated_by` (id du compte connecté, si l'outil auth est installé ; sinon `null`), `deleted_at` pour
 la suppression logique (la table doit avoir les cinq colonnes ; le générateur les ajoute).
+**Auteurs dans l'API** : le modèle généré porte `Audit audit` (dates et auteurs, rempli par la base) ; la réponse
+les expose (`createdAt`, `createdBy`, `updatedAt`, `updatedBy`). L'entité les reprend du modèle (`keeping`), donc
+une modification sans changement reste sans effet (ni version, ni date).
+
+**Journal des modifications** : `@Journaled` sur une entité → chaque création, modification et suppression ajoute
+une ligne à `change_log`, dans la même transaction : entité, id, action, champs changés en JSON
+(`{"name": ["avant", "après"]}`), auteur, date. Activé sur les comptes et profils (outil auth). Le journal grossit
+avec les écritures : le réserver aux données dont on doit pouvoir dire qui a changé quoi.
+
 **Identifiants** : UUID version 7 (`Uuids.v7()`, RFC 9562), générés par le service à la création. Ils commencent
 par leur date de création : triés comme elle, ils s'insèrent en fin d'index de clé primaire au lieu de l'éparpiller
 (UUID aléatoire). Un secret (jeton) garde `UUID.randomUUID()`.

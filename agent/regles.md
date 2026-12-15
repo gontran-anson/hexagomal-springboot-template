@@ -31,6 +31,9 @@
   `deleted_at IS NULL` ; une unicité = index partiel `WHERE deleted_at IS NULL`.
 - Verrouillage optimiste (ADR-0013) : le modèle porte `Long version` (`null` = pas encore enregistré) ; une
   modification repart de la version lue (`new X(id, …, current.version())`), jamais de `null`.
+- Liste : `?q=` cherche dans les champs texte (`PageQuery.search`). Une entité dont on doit tracer les changements
+  porte `@Journaled` (journal `change_log`). Un modèle généré se construit avec `version` puis `audit`
+  (`null, null` pour un nouveau ; `current.version(), current.audit()` pour une modification).
 - Un nouvel enregistrement prend son id de `Uuids.v7()` (UUID v7, dans l'ordre de création) ; `UUID.randomUUID()`
   reste pour un secret (jeton), qu'un v7 daterait.
 - `PATCH` passe par `MergePatch` puis le même `update` que `PUT` : une règle métier va dans le service, une seule

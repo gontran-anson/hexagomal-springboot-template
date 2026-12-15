@@ -27,6 +27,11 @@ spring:
   # hexa:anchor spring
 
 # Exploitation (docs/EXPLOITATION.md). Port de gestion séparé : jamais exposé publiquement, hors authentification.
+# Derrière un proxy (ingress, load balancer) : l'IP du client vient de X-Forwarded-For, cru seulement s'il est envoyé
+# par une adresse privée (le proxy). Sert à la limite de débit (app.rate-limit) et aux journaux.
+server:
+  forward-headers-strategy: native
+
 management:
   server:
     port: ${MANAGEMENT_PORT:8081}
@@ -80,4 +85,6 @@ app:
   version: "@project.version@"  # remplacé par Maven à la compilation (affiché dans la doc d'API)
   api-doc:
     title: API                  # titre de la page /docs
+  rate-limit:
+    per-minute: ${RATE_LIMIT_PER_MINUTE:600}   # requêtes par minute et par appelant, par instance ; 0 = sans limite
   # hexa:anchor app

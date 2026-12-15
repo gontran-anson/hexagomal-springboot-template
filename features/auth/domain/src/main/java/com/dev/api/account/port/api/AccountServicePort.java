@@ -25,8 +25,11 @@ public interface AccountServicePort {
 
     Page<Account> list(PageQuery query);
 
-    /** Inconnu → 404 ; désactiver le dernier administrateur → 422. */
-    Account update(UUID id, UpdateCommand command);
+    /**
+     * Inconnu → 404 ; désactiver le dernier administrateur → 422 ; {@code version} (attendue, {@code null} : pas de
+     * contrôle) différente de l'actuelle, ou modification concurrente → 409.
+     */
+    Account update(UUID id, UpdateCommand command, Long version);
 
     /** Le compte change son propre nom. */
     Account rename(UUID id, String displayName);

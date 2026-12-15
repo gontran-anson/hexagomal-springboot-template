@@ -23,11 +23,20 @@ class AccessServiceTest {
         access.createProfile("editor", new ProfileCommand("Rédacteur", Set.of("post:read")));
         assertThat(access.getProfile("editor").roles()).containsExactly("post:read");
 
-        access.updateProfile("editor", new ProfileCommand("Rédaction", Set.of()));
+        access.updateProfile("editor", new ProfileCommand("Rédaction", Set.of()), null);
         assertThat(access.getProfile("editor").name()).isEqualTo("Rédaction");
 
         access.deleteProfile("editor");
         assertThatThrownBy(() -> access.getProfile("editor")).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void a_stale_version_is_a_conflict() {
+        long version = access.createProfile("editor", new ProfileCommand("Rédacteur", Set.of())).version();
+
+        assertThat(access.updateProfile("editor", new ProfileCommand("Rédaction", Set.of()), version).version()).isEqualTo(version + 1);
+        assertThatThrownBy(() -> access.updateProfile("editor", new ProfileCommand("x", Set.of()), version))
+                .isInstanceOf(ConflictException.class);
     }
 
     @Test

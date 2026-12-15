@@ -3,6 +3,7 @@ package com.dev.api.account.adapter;
 import com.dev.api.account.model.Account;
 import com.dev.api.account.model.AccountStatus;
 import com.dev.api.common.adapter.persistence.AuditableEntity;
+import com.dev.api.common.adapter.persistence.Journaled;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -14,6 +15,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -24,6 +26,7 @@ import java.util.stream.Collectors;
 
 /** Les profils et les rôles ajoutés/retirés d'un compte sont des tables de liaison qui suivent le compte. */
 @Entity
+@Journaled   // qui a changé quels droits, et quand : le journal le garde (change_log)
 @Table(name = "accounts")
 class AccountEntity extends AuditableEntity {
 
@@ -61,6 +64,10 @@ class AccountEntity extends AuditableEntity {
     @Column(name = "mode")
     private Map<String, String> roleOverrides = new HashMap<>();
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     protected AccountEntity() {
         // requis par JPA
     }
@@ -76,11 +83,12 @@ class AccountEntity extends AuditableEntity {
         e.profiles = new HashSet<>(a.profiles());
         a.grantedRoles().forEach(r -> e.roleOverrides.put(r, GRANT));
         a.revokedRoles().forEach(r -> e.roleOverrides.put(r, REVOKE));
+        e.version = a.version();
         return e;
     }
 
     Account toModel() {
-        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, codes(GRANT), codes(REVOKE));
+        return new Account(id, email, displayName, status, externalId, emailVerified, profiles, codes(GRANT), codes(REVOKE), version);
     }
 
     private Set<String> codes(String mode) {

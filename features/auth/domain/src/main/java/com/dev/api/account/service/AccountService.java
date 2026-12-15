@@ -68,8 +68,11 @@ public final class AccountService implements AccountServicePort {
     }
 
     @Override
-    public Account update(UUID id, UpdateCommand command) {
+    public Account update(UUID id, UpdateCommand command, Long version) {
         Account account = get(id);
+        if (version != null && !version.equals(account.version())) {
+            throw new ConflictException("Account " + id + " has changed: version " + account.version() + ", not " + version);
+        }
         Account updated = account.withIdentity(account.email(), command.displayName()).withStatus(command.status());
         if (updated.status() != account.status()) {
             if (updated.status() == AccountStatus.DISABLED) requireAnotherAdmin(account);

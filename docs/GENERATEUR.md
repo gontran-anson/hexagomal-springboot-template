@@ -51,7 +51,7 @@ plus un par référence :
 | infrastructure | `adapter/BlogPostEntity.java` | Entité JPA (hérite de `AuditableEntity` : `created_at`, `updated_at`, `created_by`, `updated_by`) ; `version` (`@Version`, verrouillage optimiste) |
 | infrastructure | `adapter/BlogPostSpringDataRepository.java` | Repository Spring Data (package-private) |
 | infrastructure | `adapter/BlogPostJpaAdapter.java` | Adaptateur — étend `JpaCrudAdapter`, implémente le port SPI |
-| application | `controller/BlogPostRequest.java` `BlogPostResponse.java` | Contrat JSON, validation (`@NotBlank` / `@NotNull`), champs documentés (`@param`) |
+| application | `controller/BlogPostRequest.java` `BlogPostResponse.java` | Contrat JSON, validation (`@NotBlank` / `@NotNull`), champs documentés (`@param`) ; la réponse ajoute `version`, `createdAt`, `createdBy`, `updatedAt`, `updatedBy` |
 | application | `controller/BlogPostController.java` | La ressource `/blog-posts` : 5 méthodes, une par endpoint, avec leur Javadoc et leurs `throws` (= la doc `/docs`) |
 | application | `controller/BlogPostIncludes.java` | Rend les réponses avec les relations demandées (`?include=`), chargées en lot |
 | application | `controller/BlogPost<Relation>Relation.java` | Un par référence (`author:User` → `BlogPostAuthorRelation`) : `?include=author` |
@@ -66,7 +66,7 @@ Le package racine est détecté automatiquement (celui de la classe `@SpringBoot
 | Méthode | Route | operationId | Succès | Erreurs |
 | --- | --- | --- | --- | --- |
 | POST | `/blog-posts` | `createBlogPost` | `201` + `Location` + corps | `400` validation, `422` référence inconnue |
-| GET | `/blog-posts?page=0&size=20&sort=-createdAt&title=…&include=…` | `listBlogPosts` | `200` page (`items`, `page`, `size`, `totalElements`, `totalPages`) ; filtres par champ : égalité (`String`, `Boolean`, `UUID`, `Integer`, `Long`, `LocalDate`, références) et bornes `…From` / `…To` (nombres, dates, `createdAt`) | `400` include ou tri inconnu |
+| GET | `/blog-posts?page=0&size=20&sort=-createdAt&title=…&include=…` | `listBlogPosts` | `200` page (`items`, `page`, `size`, `totalElements`, `totalPages`) ; filtres par champ : égalité (`String`, `Boolean`, `UUID`, `Integer`, `Long`, `LocalDate`, références) et bornes `…From` / `…To` (nombres, dates, `createdAt`) ; `q` : recherche dans les champs texte | `400` include ou tri inconnu |
 | GET | `/blog-posts/{id}?include=…` | `getBlogPost` | `200` + `ETag` (la version) | `400`, `404` |
 | PUT | `/blog-posts/{id}` (+ `If-Match: "3"` facultatif) | `updateBlogPost` | `200` (remplacement complet) + `ETag` | `400`, `404`, `409` version périmée, `422` |
 | PATCH | `/blog-posts/{id}` (+ `If-Match` facultatif) | `patchBlogPost` | `200` (seuls les champs envoyés changent) + `ETag` | `400`, `404`, `409`, `422` |

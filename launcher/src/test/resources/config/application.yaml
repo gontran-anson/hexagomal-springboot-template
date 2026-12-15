@@ -17,4 +17,6 @@ app:
     driver: memory
   messaging:
     driver: memory
+  rate-limit:
+    per-minute: 0              # les tests enchaînent les requêtes ; la limite a son test (RateLimitFilterTest)
   # hexa:anchor app

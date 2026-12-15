@@ -93,12 +93,19 @@ public abstract class JpaCrudAdapter<M, E extends AuditableEntity, ID> implement
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static <E> Specification<E> where(List<PageQuery.Filter> filters) {
         return (root, criteria, cb) -> cb.and(filters.stream().map(f -> {
+            if (f.operator() == PageQuery.Operator.SEARCH) {
+                String pattern = "%" + f.values().get(0).toString().toLowerCase(java.util.Locale.ROOT)
+                        .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+                return cb.or(f.fields().stream()
+                        .map(name -> cb.like(cb.lower(root.get(name)), pattern, '\\')).toArray(Predicate[]::new));
+            }
             Expression<Comparable> field = root.get(f.field());
             Comparable value = (Comparable) f.values().get(0);
             return switch (f.operator()) {
                 case IN -> field.in(f.values());
                 case GTE -> cb.greaterThanOrEqualTo(field, value);
                 case LTE -> cb.lessThanOrEqualTo(field, value);
+                case SEARCH -> throw new IllegalStateException("traité plus haut");
             };
         }).toArray(Predicate[]::new));
     }

@@ -74,7 +74,7 @@ class AccountServiceTest {
         Account alice = create("alice@example.com", "user");
         assertThat(service.rolesOf(alice.id())).isEmpty();
 
-        access.updateProfile("user", new ProfileCommand("Utilisateur", Set.of("post:read")));
+        access.updateProfile("user", new ProfileCommand("Utilisateur", Set.of("post:read")), null);
 
         assertThat(service.rolesOf(alice.id())).containsExactly("post:read");
     }
@@ -91,14 +91,14 @@ class AccountServiceTest {
     void the_last_active_administrator_cannot_be_disabled_deleted_or_demoted() {
         Account root = create("root@example.com", "admin");
 
-        assertThatThrownBy(() -> service.update(root.id(), new UpdateCommand("Root", AccountStatus.DISABLED)))
+        assertThatThrownBy(() -> service.update(root.id(), new UpdateCommand("Root", AccountStatus.DISABLED), null))
                 .isInstanceOf(BusinessRuleException.class);
         assertThatThrownBy(() -> service.delete(root.id())).isInstanceOf(BusinessRuleException.class);
         assertThatThrownBy(() -> service.updateAccess(root.id(), new AccessCommand(Set.of("user"), Set.of(), Set.of())))
                 .isInstanceOf(BusinessRuleException.class);
 
         create("second@example.com", "admin");
-        service.update(root.id(), new UpdateCommand("Root", AccountStatus.DISABLED));
+        service.update(root.id(), new UpdateCommand("Root", AccountStatus.DISABLED), null);
         assertThat(identity.calls).contains("disable root@example.com");
     }
 
