@@ -9,6 +9,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -417,6 +418,7 @@ public class Hexa {
                 System.out.println("  « " + name + " » est déjà installé.");
                 continue;
             }
+            checkClassNames(pack);
             // Deux outils qui s'excluent (auth-local / auth-keycloak) : l'un remplace l'autre, le socle commun reste.
             for (Pack replaced : allPacks()) {
                 String other = replaced.name();
@@ -434,6 +436,43 @@ public class Hexa {
         }
         System.out.println("\n  Ensuite : ./hexa test");
         return 0;
+    }
+
+    /**
+     * Noms de classes uniques dans tout le code (beans Spring, ADR-0003) : un module « Profile » généré avant l'outil auth
+     * empêcherait l'API de démarrer. Vérifié avant toute modification, pour l'outil et ce dont il a besoin.
+     */
+    static void checkClassNames(Pack pack) throws IOException {
+        Set<String> packFiles = new HashSet<>();
+        for (Pack p : allPacks()) for (Path f : p.files()) packFiles.add(f.toString());
+        Map<String, String> incoming = new LinkedHashMap<>();
+        List<Pack> todo = new ArrayList<>(List.of(pack));
+        for (int i = 0; i < todo.size(); i++) {
+            Pack p = todo.get(i);
+            if (installed(p)) continue;
+            for (String r : p.requires()) todo.add(pack(r));
+            for (Path f : p.files()) {
+                String name = f.getFileName().toString();
+                if (f.toString().replace('\\', '/').contains("/src/main/java/") && !name.equals("package-info.java")) incoming.put(name, p.name());
+            }
+        }
+        List<String> taken = new ArrayList<>();
+        for (String module : List.of("domain", "application", "infrastructure", "launcher")) {
+            Path src = ROOT.resolve(module).resolve("src/main/java");
+            if (!Files.isDirectory(src)) continue;
+            try (Stream<Path> files = Files.walk(src)) {
+                for (Path f : files.filter(Files::isRegularFile).toList()) {
+                    String rel = ROOT.relativize(f).toString();
+                    if (incoming.containsKey(f.getFileName().toString()) && !packFiles.contains(rel)) {
+                        taken.add(rel + "  (même nom qu'une classe de « " + incoming.get(f.getFileName().toString()) + " »)");
+                    }
+                }
+            }
+        }
+        if (!taken.isEmpty()) {
+            fail("« " + pack.name() + " » ne peut pas être ajouté : ces classes portent le nom d'une des siennes (beans Spring en double)"
+                    + " — renommer ou retirer le module d'abord ; rien n'a été modifié :\n  " + String.join("\n  ", taken));
+        }
     }
 
     /** Ce dont l'outil a besoin d'abord (récursivement : auth → cache → redis), puis l'outil. */
@@ -467,6 +506,15 @@ public class Hexa {
             String block = indent + marks[0] + "\n" + substitute(f.content()) + indent + marks[1] + "\n";
             Files.writeString(target, text.substring(0, anchor.start()) + block + text.substring(anchor.start()));
             System.out.println("    ~ " + f.file());
+        }
+        // Modules générés avant l'outil auth : verrouillés par rôle, comme s'ils avaient été générés avec.
+        if (pack.name().equals("auth")) {
+            try {
+                if (script("GenerateModule.java", List.of("--protect")) != 0) fail("Verrouillage par rôle des modules : échec (voir ci-dessus).");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException(e);
+            }
         }
     }
 
@@ -789,12 +837,12 @@ public class Hexa {
         return List.of(WINDOWS ? "mvnw.cmd" : "./mvnw");
     }
 
-    static int script(String name, List<String> args) throws Exception {
+    static int script(String name, List<String> args) throws IOException, InterruptedException {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         return run(concat(List.of(java, "scripts/" + name), args));
     }
 
-    static int run(List<String> command) throws Exception {
+    static int run(List<String> command) throws IOException, InterruptedException {
         return new ProcessBuilder(command).directory(ROOT.toFile()).inheritIO().start().waitFor();
     }
 

@@ -58,6 +58,10 @@ session). La doc `/docs` l'écrit toute seule : cadenas, réponses 401/403, « D
 | `authenticated` | tout compte connecté |
 | `public` | sans jeton : `/posts` et `/posts/**` ajoutés à `app.auth.public-paths` |
 
+Modules générés **avant** l'outil : `feature:add auth-local | auth-keycloak` les verrouille par rôle, comme `roles`
+(`@PreAuthorize` sur leurs endpoints et relations, test d'accès, migration `V…__roles_<table>.sql`). Un module à
+ouvrir davantage : retirer ses `@PreAuthorize` à la main (et `/posts/**` dans `app.auth.public-paths` s'il est public).
+
 Donner les droits d'un module à un autre profil : `PUT /profiles/{code}` (ou une migration).
 
 | Statut | Quand |
@@ -160,8 +164,7 @@ changer : `anonymous()` (sans jeton), `as(token)`, `TestAuthentication.userToken
 
 ## Pas encore là
 
-OIDC générique (autre fournisseur que Keycloak) et serveur OAuth2/SSO maison ; verrouillage par rôle des modules générés **avant** l'ajout de l'outil (à la main :
-`@PreAuthorize` + migration qui insère les rôles).
+OIDC générique (autre fournisseur que Keycloak) et serveur OAuth2/SSO maison.
 
 Retirer l'outil : retirer d'abord les `@PreAuthorize` des modules (sinon ils ne compilent plus) ; les migrations
 de l'outil restent.

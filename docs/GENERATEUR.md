@@ -30,7 +30,7 @@ C'est tout : `POST/GET/PUT/PATCH/DELETE /users` fonctionnent, sont documentés d
 | `<Type>` = un modèle | **Référence** (belongsTo) vers un module déjà généré, ou vers lui-même si facultative (voir [Relations](#relations-entre-modèles)) | `author:User` |
 | `<Type>:optional` | Référence **facultative** (colonne `NULL` permise). `author:User?` aussi, entre guillemets sous zsh | `parent:Category:optional` |
 | `--plural` | Pluriel irrégulier (par défaut : règles anglaises simples, `Category` → `Categories`) | `--plural=People` |
-| `--access` | Avec l'outil d'authentification seulement : qui peut appeler le module. `roles` (défaut) : `@PreAuthorize` par action et rôles `post:read…delete` créés par la migration, donnés au profil `admin` ; `authenticated` : tout compte connecté ; `public` : sans jeton. Sans l'option, la question est posée ([AUTH.md](AUTH.md)) | `--access=public` |
+| `--access` | Avec l'outil d'authentification seulement : qui peut appeler le module. `roles` (défaut) : `@PreAuthorize` par action et rôles `post:read…delete` créés par la migration, donnés au profil `admin` ; `authenticated` : tout compte connecté ; `public` : sans jeton. Sans l'option, la question est posée. Un module généré avant l'outil est verrouillé par rôle à son ajout ([AUTH.md](AUTH.md)) | `--access=public` |
 
 **Il n'écrase jamais rien** : si un seul des fichiers à créer existe déjà (ou si une migration crée déjà la
 table), il s'arrête sans rien écrire.

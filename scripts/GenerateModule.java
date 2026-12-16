@@ -94,6 +94,11 @@ public class GenerateModule {
             Types : %s, ou le nom d'un modèle déjà généré (référence)""".formatted(String.join(" ", TYPES.keySet()));
 
     public static void main(String[] args) throws IOException {
+        if (args.length == 1 && args[0].equals("--protect")) {
+            Path root = Path.of("").toAbsolutePath();
+            protect(root, basePackage(root));
+            return;
+        }
         if (args.length > 0 && args[0].equals("--relation")) {
             Path root = Path.of("").toAbsolutePath();
             relation(root, basePackage(root), List.of(args).subList(1, args.length));
@@ -903,19 +908,22 @@ public class GenerateModule {
             sql.append("CREATE INDEX \"idx_").append(table).append("_").append(f.column()).append("\" ON \"")
                     .append(table).append("\" (\"").append(f.column()).append("\");\n");
         }
-        if ("roles".equals(access)) {
-            String role = vars.get("role");
-            sql.append("\n-- Accès par rôle (outil auth) : donnés au profil admin ; aux autres profils par l'API (PUT /profiles/{code}).\n");
-            Map<String, String> actions = new LinkedHashMap<>();
-            actions.put("read", "Lire les " + vars.get("Ms"));
-            actions.put("create", "Créer des " + vars.get("Ms"));
-            actions.put("update", "Modifier les " + vars.get("Ms"));
-            actions.put("delete", "Supprimer des " + vars.get("Ms"));
-            actions.forEach((action, text) -> sql.append("INSERT INTO \"roles\" (\"code\", \"description\") VALUES ('")
-                    .append(role).append(':').append(action).append("', '").append(text).append("');\n"));
-            actions.keySet().forEach(action -> sql.append("INSERT INTO \"profile_roles\" (\"profile_code\", \"role_code\") VALUES ('admin', '")
-                    .append(role).append(':').append(action).append("');\n"));
-        }
+        if ("roles".equals(access)) sql.append("\n").append(roleInserts(vars.get("role"), vars.get("Ms")));
+        return sql.toString();
+    }
+
+    /** Les 4 rôles d'un module ({@code post:read|create|update|delete}), donnés au profil admin. */
+    static String roleInserts(String role, String Ms) {
+        StringBuilder sql = new StringBuilder("-- Accès par rôle (outil auth) : donnés au profil admin ; aux autres profils par l'API (PUT /profiles/{code}).\n");
+        Map<String, String> actions = new LinkedHashMap<>();
+        actions.put("read", "Lire les " + Ms);
+        actions.put("create", "Créer des " + Ms);
+        actions.put("update", "Modifier les " + Ms);
+        actions.put("delete", "Supprimer des " + Ms);
+        actions.forEach((action, text) -> sql.append("INSERT INTO \"roles\" (\"code\", \"description\") VALUES ('")
+                .append(role).append(':').append(action).append("', '").append(text).append("');\n"));
+        actions.keySet().forEach(action -> sql.append("INSERT INTO \"profile_roles\" (\"profile_code\", \"role_code\") VALUES ('admin', '")
+                .append(role).append(':').append(action).append("');\n"));
         return sql.toString();
     }
 
@@ -1502,16 +1510,7 @@ public class GenerateModule {
     String accessTests() {
         if (access == null) return "";
         return switch (access) {
-            case "roles" -> """
-
-                    @Test
-                    void access_needs_a_token_and_the_role() throws Exception {
-                        assertThat(anonymous().get(PATH).status()).isEqualTo(401);
-
-                        as(TestAuthentication.userToken(this, "{{pkg}}-" + UUID.randomUUID() + "@example.com"));
-                        assertThat(get(PATH).status()).as("{{role}}:read missing").isEqualTo(403);
-                    }
-                """;
+            case "roles" -> ROLE_TEST;
             case "authenticated" -> """
 
                     @Test
@@ -1529,6 +1528,17 @@ public class GenerateModule {
         };
     }
 
+    static final String ROLE_TEST = """
+
+                @Test
+                void access_needs_a_token_and_the_role() throws Exception {
+                    assertThat(anonymous().get(PATH).status()).isEqualTo(401);
+
+                    as(TestAuthentication.userToken(this, "{{pkg}}-" + UUID.randomUUID() + "@example.com"));
+                    assertThat(get(PATH).status()).as("{{role}}:read missing").isEqualTo(403);
+                }
+            """;
+
     static final String CONFIG = "launcher/src/main/resources/application.yaml";
 
     /** Module public : ses chemins dans app.auth.public-paths, entre repères (retirés avec le module). */
@@ -1543,6 +1553,102 @@ public class GenerateModule {
                 + indent + "# hexa:end module-" + vars.get("pkg") + "\n";
         Files.writeString(config, text.substring(0, anchor.start()) + block + text.substring(anchor.start()));
         System.out.println("  ~ " + CONFIG + "  (app.auth.public-paths)");
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Outil auth ajouté après des modules
+
+    /**
+     * Verrouille par rôle chaque module généré sans l'outil auth, comme s'il avait été généré avec ({@code --access=roles}) :
+     * {@code @PreAuthorize} sur ses endpoints et ses relations, test d'accès, migration de ses rôles (donnés au profil admin).
+     * Appelé par {@code ./hexa feature:add auth-…} ; sans effet sur un module déjà passé par l'outil auth (test d'accès présent).
+     */
+    static void protect(Path root, String base) throws IOException {
+        Path tests = root.resolve("launcher/src/test/java").resolve(base.replace('.', '/'));
+        List<Path> crudTests;
+        try (Stream<Path> files = Files.isDirectory(tests) ? Files.walk(tests, 2) : Stream.empty()) {
+            crudTests = files.filter(p -> p.getFileName().toString().endsWith("CrudTest.java")).sorted().toList();
+        }
+        Path migrations = root.resolve("launcher/src/main/resources/db/migration");
+        for (Path test : crudTests) {
+            String text = Files.readString(test);
+            if (!text.contains("(généré)") || text.contains("void access_")) continue;
+            String M = test.getFileName().toString().replace("CrudTest.java", ""), pkg = test.getParent().getFileName().toString();
+            String role = separated(M, "-");
+            Path controller = src(root, base, pkg, "application", "main", "controller/" + M + "Controller");
+            Path entity = src(root, base, pkg, "infrastructure", "main", "adapter/" + M + "Entity");
+            Matcher list = Pattern.compile("PageResponse<" + M + "Response> list(\\w+)\\(").matcher(Files.exists(controller) ? Files.readString(controller) : "");
+            if (!list.find() || !Files.exists(entity)) {
+                System.out.println("  ⚠️  " + M + " : contrôleur ou entité introuvable (modifié à la main ?) — à verrouiller à la main.");
+                continue;
+            }
+            try (Stream<Path> files = Files.list(controller.getParent())) {
+                for (Path file : files.filter(p -> p.toString().endsWith(".java")).sorted().toList()) {
+                    String source = Files.readString(file);
+                    String locked = lock(source, role, file.equals(controller));
+                    if (locked.equals(source)) continue;
+                    Files.writeString(file, withImport(locked, "org.springframework.security.access.prepost.PreAuthorize"));
+                    System.out.println("  ~ " + root.relativize(file));
+                }
+            }
+            int end = text.lastIndexOf('}');
+            Files.writeString(test, withImport(text.substring(0, end) + ROLE_TEST.replace("{{pkg}}", pkg).replace("{{role}}", role)
+                    + text.substring(end), base + ".auth.TestAuthentication"));
+            System.out.println("  ~ " + root.relativize(test));
+            Path migration = migrations.resolve("V" + nextMigrationVersion(migrations) + "__roles_" + tableOf(entity) + ".sql");
+            Files.writeString(migration, roleInserts(role, list.group(1)));
+            System.out.println("  + " + root.relativize(migration));
+            System.out.println("  " + M + " : rôles " + role + ":read|create|update|delete, donnés au profil admin.");
+        }
+    }
+
+    /**
+     * {@code @PreAuthorize} devant chaque endpoint et chaque {@code load} de relation qui n'en a pas, comme à la génération :
+     * contrôleur du module : rôle de l'action ; sous-ressource (relation) : lire = lire les deux modèles, modifier = modifier
+     * celui du module ; {@code load} (include) : lire le modèle inclus.
+     */
+    static String lock(String source, String role, boolean main) {
+        String[] lines = source.split("\n", -1);
+        StringBuilder out = new StringBuilder();
+        String verb = null;
+        boolean guarded = false;
+        for (String line : lines) {
+            Matcher mapping = Pattern.compile("^    @(Get|Post|Put|Patch|Delete)Mapping\\b").matcher(line);
+            if (mapping.find()) verb = mapping.group(1);
+            if (line.startsWith("    @PreAuthorize(")) guarded = true;
+            if (line.startsWith("    public ")) {
+                List<String> models = new ArrayList<>();
+                Matcher response = Pattern.compile("(\\w+)Response\\b").matcher(line);
+                while (response.find()) if (!response.group(1).equals("Page")) models.add(separated(response.group(1), "-"));
+                String rule = null;
+                if (verb != null) {
+                    rule = switch (verb) {
+                        case "Post" -> "hasAuthority('" + role + ":create')";
+                        case "Get" -> main || models.isEmpty() || models.get(0).equals(role) ? "hasAuthority('" + role + ":read')"
+                                : "hasAuthority('" + role + ":read') and hasAuthority('" + models.get(0) + ":read')";
+                        case "Delete" -> "hasAuthority('" + role + (main ? ":delete')" : ":update')");
+                        default -> "hasAuthority('" + role + ":update')";
+                    };
+                } else if (line.matches(".* load\\(.*") && !models.isEmpty()) {
+                    rule = "hasAuthority('" + models.get(0) + ":read')";
+                }
+                if (rule != null && !guarded) out.append("    @PreAuthorize(\"").append(rule).append("\")\n");
+                verb = null;
+                guarded = false;
+            }
+            out.append(line).append('\n');
+        }
+        return out.substring(0, out.length() - 1);
+    }
+
+    /** Ajoute {@code import name;} au bloc d'imports (trié, comme à la génération), s'il n'y est pas. */
+    static String withImport(String source, String name) {
+        if (source.contains("import " + name + ";")) return source;
+        Matcher block = Pattern.compile("(?m)(^import (?!static )[\\w.]+;\\n)+").matcher(source);
+        if (!block.find()) return source.replaceFirst("(?m)^(package [\\w.]+;\\n)", "$1\nimport " + name + ";\n");
+        TreeSet<String> imports = new TreeSet<>(List.of(block.group().split("\n")));
+        imports.add("import " + name + ";");
+        return source.substring(0, block.start()) + String.join("\n", imports) + "\n" + source.substring(block.end());
     }
 
     // ------------------------------------------------------------------------------------------------
@@ -1569,6 +1675,7 @@ public class GenerateModule {
                 for (Path p : files.toList()) {
                     String text = Files.readString(p);
                     if (p.getFileName().toString().endsWith("__create_" + table + ".sql")
+                            || p.getFileName().toString().endsWith("__roles_" + table + ".sql")
                             || text.startsWith("-- Index (./hexa index:add)") && text.contains(" ON \"" + table + "\" (")) migrations.add(p);
                 }
             }
