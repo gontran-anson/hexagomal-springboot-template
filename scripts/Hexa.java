@@ -49,6 +49,7 @@ public class Hexa {
                                                     %s
               migration:create <description>        Crée une migration SQL vide    ex. migration:create add_phone_to_users
               index:add <Modèle> <champ>…           Indexe un ou des champs filtrés/triés souvent   ex. index:add Post status createdAt
+              search:index <Modèle>                 Recherche ?q= par index plein texte (PostgreSQL, MySQL, MariaDB)   ex. search:index Post
               repo:set <URL git>                    Change l'URL du dépôt partout  ex. repo:set git@github.com:acme/orders-api.git
               ci:use <github | gitlab | none>       Choisit la CI (tests, puis image Docker publiée)   ex. ci:use gitlab
               dev                                   Lance l'API (http://localhost:8080, doc : /docs)
@@ -78,6 +79,7 @@ public class Hexa {
             case "db:use" -> useDatabase(rest);
             case "migration:create" -> createMigration(rest);
             case "index:add" -> addIndex(rest);
+            case "search:index" -> searchIndex(rest);
             case "repo:set" -> script("SetRepository.java", rest);
             case "ci:use" -> useCi(rest);
             case "dev" -> run(concat(mvnw(), List.of("-q", "-pl", "launcher", "-am", "spring-boot:run")));
@@ -292,6 +294,7 @@ public class Hexa {
         Path relative = ROOT.relativize(file);
         if (relative.getName(0).toString().equals("storage")) return false;   // fichiers uploadés (driver local), pas le package adapter/storage
         for (Path part : relative) if (SKIPPED_DIRS.contains(part.toString())) return false;
+        if (file.getParent().endsWith(Path.of("META-INF", "services"))) return true;   // fournisseurs Java : noms de classes
         String n = file.getFileName().toString();
         int dot = n.lastIndexOf('.');
         return dot > 0 && TEXT.contains(n.substring(dot + 1));
@@ -300,8 +303,11 @@ public class Hexa {
     /** Horodatage yyyyMMddHHmmss strictement supérieur à toute migration existante (deux créations dans la même seconde). */
     static long nextMigrationVersion(Path dir) throws IOException {
         long version = Long.parseLong(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));
-        if (!Files.isDirectory(dir)) return version;
-        try (Stream<Path> files = Files.list(dir)) {
+        // Une seule suite de versions pour db/migration et db/vendor/<base> (lus ensemble par Flyway).
+        Path db = dir.getParent() != null && dir.getParent().getFileName() != null && dir.getParent().getFileName().toString().equals("vendor")
+                ? dir.getParent().getParent() : dir.getParent();
+        if (db == null || !Files.isDirectory(db)) return version;
+        try (Stream<Path> files = Files.walk(db)) {
             for (Path f : files.toList()) {
                 Matcher m = Pattern.compile("V(\\d{14})__.*\\.sql").matcher(f.getFileName().toString());
                 if (m.matches()) version = Math.max(version, Long.parseLong(m.group(1)) + 1);
@@ -788,6 +794,72 @@ public class Hexa {
                 .collect(Collectors.joining(", ")) + ");\n");
         System.out.println("  + " + ROOT.relativize(file));
         return 0;
+    }
+
+    // ---------------------------------------------------------------------------------------------- search:index
+
+    /**
+     * Recherche {@code ?q=} d'un module par index plein texte : migrations de l'index pour PostgreSQL ({@code GIN} sur
+     * {@code to_tsvector}), MySQL et MariaDB ({@code FULLTEXT}), dans db/vendor/&lt;base&gt;/ (seule la base connectée
+     * les lit) ; {@code @FullTextSearch} sur l'entité. Les champs sont ceux que la liste cherche déjà ({@code .search(q, …)}).
+     */
+    static int searchIndex(List<String> args) throws IOException {
+        if (args.size() != 1) fail("Usage : ./hexa search:index <Modèle>   ex. search:index Post");
+        String model = args.get(0);
+        Path entity = findSource("infrastructure", model + "Entity.java");
+        Path controller = findSource("application", model + "Controller.java");
+        if (entity == null || controller == null) fail("Modèle « " + model + " » introuvable (" + model + "Entity, " + model + "Controller).");
+        String source = Files.readString(entity);
+        if (source.contains("@FullTextSearch")) fail(model + " a déjà son index plein texte.");
+        Matcher t = Pattern.compile("@Table\\(name = \"([^\"]+)\"\\)").matcher(source);
+        Matcher search = Pattern.compile("\\.search\\(q, ([^)]+)\\)").matcher(Files.readString(controller));
+        Matcher base = Pattern.compile("import ([\\w.]+)\\.AuditableEntity;").matcher(source);
+        if (!t.find() || !base.find()) fail(ROOT.relativize(entity) + " : @Table ou AuditableEntity introuvable (modifiée à la main ?).");
+        if (!search.find()) fail(model + " n'a pas de recherche ?q= (aucun champ String ou Text).");
+        String table = t.group(1);
+        List<String> fields = Arrays.stream(search.group(1).split(",\\s*")).map(f -> f.replace("\"", "")).toList();
+        Map<String, String> columns = new LinkedHashMap<>();
+        Matcher c = Pattern.compile("@Column\\(name = \"([^\"]+)\"[^)]*\\)\\s*private \\S+ (\\w+);").matcher(source);
+        while (c.find()) columns.put(c.group(2), c.group(1));
+        List<String> chosen = new ArrayList<>();
+        for (String field : fields) {
+            if (!columns.containsKey(field)) fail("Champ cherché « " + field + " » absent de " + ROOT.relativize(entity) + ".");
+            chosen.add("\"" + columns.get(field) + "\"");
+        }
+        if (chosen.size() > 10) fail("Au plus 10 champs dans un index plein texte (" + chosen.size() + ").");
+
+        String name = "fts_" + table;
+        if (name.length() > 60) name = name.substring(0, 60);   // limite MySQL : 64
+        String header = "-- Recherche plein texte de " + model + " (./hexa search:index) : les champs de ?q=, dans cet ordre.\n";
+        Map<String, String> sql = new LinkedHashMap<>();
+        sql.put("postgresql", header + "CREATE INDEX \"" + name + "\" ON \"" + table + "\" USING GIN (to_tsvector('simple', "
+                + chosen.stream().map(col -> "coalesce(" + col + ",'')").collect(Collectors.joining(" || ' ' || ")) + "));\n");
+        String fulltext = header + "CREATE FULLTEXT INDEX \"" + name + "\" ON \"" + table + "\" (" + String.join(", ", chosen) + ");\n";
+        sql.put("mysql", fulltext);
+        sql.put("mariadb", fulltext);
+        Path migrations = ROOT.resolve("launcher/src/main/resources/db/migration");
+        long version = nextMigrationVersion(migrations);
+        for (Map.Entry<String, String> e : sql.entrySet()) {
+            Path dir = migrations.resolveSibling("vendor/" + e.getKey());
+            Files.createDirectories(dir);
+            Path file = dir.resolve("V" + version + "__fulltext_" + table + ".sql");
+            Files.writeString(file, e.getValue());
+            System.out.println("  + " + ROOT.relativize(file));
+        }
+        Files.writeString(entity, source
+                .replaceFirst("(?m)^(import " + Pattern.quote(base.group(1)) + "\\.AuditableEntity;\\n)",
+                        "$1import " + Matcher.quoteReplacement(base.group(1)) + ".FullTextSearch;\n")
+                .replaceFirst("(?m)^@Entity$", "@FullTextSearch\n@Entity"));
+        System.out.println("  ~ " + ROOT.relativize(entity) + "  (@FullTextSearch)");
+        System.out.println("\n  ?q= sur " + String.join(", ", fields) + " : mots qui commencent par ceux cherchés, par l'index (PostgreSQL, MySQL,"
+                + " MariaDB) ; ailleurs, texte contenu (LIKE). Champs cherchés changés ensuite : nouvel index à écrire.");
+        return 0;
+    }
+
+    static Path findSource(String module, String fileName) throws IOException {
+        try (Stream<Path> files = Files.walk(ROOT.resolve(module).resolve("src/main/java"))) {
+            return files.filter(f -> f.getFileName().toString().equals(fileName)).findFirst().orElse(null);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------- ci:use

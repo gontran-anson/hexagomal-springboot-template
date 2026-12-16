@@ -14,9 +14,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
-import jakarta.persistence.criteria.Expression;
-import jakarta.persistence.criteria.Predicate;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -94,10 +93,19 @@ public abstract class JpaCrudAdapter<M, E extends AuditableEntity, ID> implement
     private static <E> Specification<E> where(List<PageQuery.Filter> filters) {
         return (root, criteria, cb) -> cb.and(filters.stream().map(f -> {
             if (f.operator() == PageQuery.Operator.SEARCH) {
+                SearchFunctions.Style style = SearchFunctions.style(cb);
+                String terms = SearchFunctions.terms(f.values().get(0).toString(), style);
+                if (terms != null && style != SearchFunctions.Style.NONE && root.getJavaType().isAnnotationPresent(FullTextSearch.class)
+                        && f.fields().size() <= SearchFunctions.MAX_FIELDS) {
+                    List<Expression<?>> args = new ArrayList<>(f.fields().stream().<Expression<?>>map(root::get).toList());
+                    args.add(cb.literal(terms));
+                    return cb.isTrue(cb.function("search_match_" + f.fields().size(), Boolean.class, args.toArray(Expression[]::new)));
+                }
                 String pattern = "%" + f.values().get(0).toString().toLowerCase(java.util.Locale.ROOT)
                         .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
                 return cb.or(f.fields().stream()
-                        .map(name -> cb.like(cb.lower(root.get(name)), pattern, '\\')).toArray(Predicate[]::new));
+                        .map(name -> cb.like(cb.function("search_lower", String.class, root.get(name)), pattern, '\\'))
+                        .toArray(Predicate[]::new));   // search_lower : aussi sur un texte long (SearchFunctions)
             }
             Expression<Comparable> field = root.get(f.field());
             Comparable value = (Comparable) f.values().get(0);

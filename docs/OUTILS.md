@@ -91,9 +91,14 @@ La taille maximale (100) empêche un client de charger une table entière en une
 - Le générateur expose, pour chaque champ, un filtre d'égalité (`?email=a,b`) et/ou des bornes
   (`?ageFrom=18&ageTo=30`), plus `createdAtFrom` / `createdAtTo`. Un filtre fréquent sur une grosse table :
   `./hexa index:add User email`.
-- Recherche `?q=` : `.search(q, "title", "summary")`, « contient », sans casse, sur les champs texte (le générateur
-  la met dès qu'il y en a un). Aucun index n'aide un « contient » : au-delà de quelques centaines de milliers de
-  lignes, un moteur plein texte (PostgreSQL `tsvector`, OpenSearch).
+- Recherche `?q=` : `.search(q, "title", "summary")`, « contient », sans casse, sur les champs texte (`String`,
+  `Text` ; le générateur la met dès qu'il y en a un). Aucun index n'aide un « contient » : sur une grosse table,
+  `./hexa search:index Post` passe `?q=` par l'**index plein texte** de la base — PostgreSQL (`GIN` sur
+  `to_tsvector('simple', …)`), MySQL et MariaDB (`FULLTEXT`). Chaque mot cherché doit **commencer** un mot du texte
+  (`exam` trouve « example », pas `xamp`). La commande écrit l'index dans `db/vendor/<base>/` (seule la base
+  connectée lit ce dossier) et pose `@FullTextSearch` sur l'entité ; sur les autres bases, `?q=` reste un `LIKE`.
+  L'index couvre les champs cherchés, dans leur ordre : les changer demande un nouvel index (migration). Au-delà
+  (pertinence, fautes de frappe, langues) : un moteur dédié (OpenSearch).
 
 ## 3. CRUD : `CrudPersistencePort` et `JpaCrudAdapter`
 
@@ -409,7 +414,7 @@ ALTER TABLE "users" ADD COLUMN "phone" VARCHAR(32);
   démarrer) : on en ajoute une nouvelle.
 - **Une migration sert sur toutes les bases** : identifiants entre guillemets et en minuscules, types communs
   (`VARCHAR(n)`, `NUMERIC(p, s)`, `DATE`) ou variables `${uuid}`, `${instant}`, `${boolean}`, `${double}`,
-  `${bigint}`, `${integer}`, `${text}` (texte long) que `DatabaseConfiguration` remplace par le type de la base connectée (table complète :
+  `${bigint}`, `${integer}`, `${text}` (texte long), `${datetime}` (LocalDateTime) que `DatabaseConfiguration` remplace par le type de la base connectée (table complète :
   [db/migration/README.md](../launcher/src/main/resources/db/migration/README.md)).
 - Le [générateur](GENERATEUR.md) écrit la migration `CREATE TABLE` de chaque module ; pour les autres :
   `./hexa migration:create add_phone_to_users` crée le fichier vide, correctement horodaté.

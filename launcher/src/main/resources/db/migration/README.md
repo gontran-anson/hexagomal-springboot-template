@@ -16,6 +16,7 @@ il vérifie au démarrage que les entités correspondent aux tables.
     | --- | --- | --- | --- | --- | --- |
     | `${uuid}` | `UUID` | `UUID` | `BINARY(16)` | `RAW(16)` | `UNIQUEIDENTIFIER` |
     | `${instant}` | `Instant` | `TIMESTAMP(6) WITH TIME ZONE` | `DATETIME(6)` | `TIMESTAMP(9) WITH TIME ZONE` | `DATETIMEOFFSET(7)` |
+    | `${datetime}` | `LocalDateTime` | `TIMESTAMP(6)` | `DATETIME(6)` | `TIMESTAMP(6)` | `DATETIME2(6)` |
     | `${boolean}` | `Boolean` | `BOOLEAN` | `BIT` | `BOOLEAN` | `BIT` |
     | `${double}` | `Double` | `FLOAT(53)` | `FLOAT(53)` | `BINARY_DOUBLE` | `FLOAT(53)` |
     | `${bigint}` | `Long` | `BIGINT` | `BIGINT` | `NUMBER(19,0)` | `BIGINT` |
@@ -24,3 +25,6 @@ il vérifie au démarrage que les entités correspondent aux tables.
 
     (MariaDB : comme MySQL, sauf `${uuid}` = `UUID`. SQLite : `BLOB`, `TIMESTAMP`, `BOOLEAN`, `FLOAT`, `BIGINT`, `INTEGER`, `CLOB`.)
 - Créer une migration : `./hexa migration:create add_phone_to_users`.
+
+Migrations propres à une base : `db/vendor/<base>/` (`postgresql`, `mysql`, `mariadb`…), lues en plus de celles-ci
+par la seule base connectée, dans la même suite de versions. `./hexa search:index` y écrit ses index plein texte.

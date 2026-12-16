@@ -2,6 +2,7 @@ package com.dev.api.common;
 
 import com.dev.api.common.adapter.persistence.ChangeLog;
 import jakarta.persistence.EntityManagerFactory;
+import org.flywaydb.core.api.Location;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.event.service.spi.EventListenerRegistry;
 import org.hibernate.event.spi.EventType;
@@ -9,11 +10,15 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 import org.springframework.jdbc.support.JdbcUtils;
 import org.springframework.jdbc.support.MetaDataAccessException;
 
 import java.sql.DatabaseMetaData;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -35,18 +40,20 @@ public class DatabaseConfiguration {
 
     /** Nom renvoyé par le pilote JDBC → types SQL. Ce sont ceux qu'Hibernate valide au démarrage (ddl-auto: validate). */
     static final Map<String, Map<String, String>> SQL_TYPES = Map.of(
-            "H2", types("UUID", "TIMESTAMP(6) WITH TIME ZONE", "BOOLEAN", "FLOAT(53)", "BIGINT", "INTEGER", "CLOB"),
-            "PostgreSQL", types("UUID", "TIMESTAMP(6) WITH TIME ZONE", "BOOLEAN", "FLOAT(53)", "BIGINT", "INTEGER", "TEXT"),
-            "MySQL", types("BINARY(16)", "DATETIME(6)", "BIT", "FLOAT(53)", "BIGINT", "INTEGER", "LONGTEXT"),
-            "MariaDB", types("UUID", "DATETIME(6)", "BIT", "FLOAT(53)", "BIGINT", "INTEGER", "LONGTEXT"),
-            "Oracle", types("RAW(16)", "TIMESTAMP(9) WITH TIME ZONE", "BOOLEAN", "BINARY_DOUBLE", "NUMBER(19,0)", "NUMBER(10,0)", "CLOB"),
-            "Microsoft SQL Server", types("UNIQUEIDENTIFIER", "DATETIMEOFFSET(7)", "BIT", "FLOAT(53)", "BIGINT", "INT", "VARCHAR(MAX)"),
-            "SQLite", types("BLOB", "TIMESTAMP", "BOOLEAN", "FLOAT", "BIGINT", "INTEGER", "CLOB"));
+            "H2", types("UUID", "TIMESTAMP(6) WITH TIME ZONE", "BOOLEAN", "FLOAT(53)", "BIGINT", "INTEGER", "CLOB", "TIMESTAMP(6)"),
+            "PostgreSQL", types("UUID", "TIMESTAMP(6) WITH TIME ZONE", "BOOLEAN", "FLOAT(53)", "BIGINT", "INTEGER", "TEXT", "TIMESTAMP(6)"),
+            "MySQL", types("BINARY(16)", "DATETIME(6)", "BIT", "FLOAT(53)", "BIGINT", "INTEGER", "LONGTEXT", "DATETIME(6)"),
+            "MariaDB", types("UUID", "DATETIME(6)", "BIT", "FLOAT(53)", "BIGINT", "INTEGER", "LONGTEXT", "DATETIME(6)"),
+            "Oracle", types("RAW(16)", "TIMESTAMP(9) WITH TIME ZONE", "BOOLEAN", "BINARY_DOUBLE", "NUMBER(19,0)", "NUMBER(10,0)", "CLOB",
+                    "TIMESTAMP(6)"),
+            "Microsoft SQL Server", types("UNIQUEIDENTIFIER", "DATETIMEOFFSET(7)", "BIT", "FLOAT(53)", "BIGINT", "INT", "VARCHAR(MAX)",
+                    "DATETIME2(6)"),
+            "SQLite", types("BLOB", "TIMESTAMP", "BOOLEAN", "FLOAT", "BIGINT", "INTEGER", "CLOB", "TIMESTAMP"));
 
     private static Map<String, String> types(String uuid, String instant, String bool, String dbl, String bigint, String integer,
-                                             String text) {
+                                             String text, String datetime) {
         return Map.of("uuid", uuid, "instant", instant, "boolean", bool, "double", dbl, "bigint", bigint, "integer", integer,
-                "text", text);
+                "text", text, "datetime", datetime);
     }
 
     /** Journal des modifications ({@code @Journaled}) : branche {@link ChangeLog} sur les événements d'Hibernate. */
@@ -75,6 +82,13 @@ public class DatabaseConfiguration {
             // Les migrations citent les noms entre guillemets ("order") ; MySQL/MariaDB ne le comprennent qu'avec ANSI_QUOTES.
             if (product.equals("MySQL") || product.equals("MariaDB")) {
                 flyway.initSql("SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES')");
+            }
+            // Migrations propres à une base (index plein texte : ./hexa search:index), à côté des migrations communes.
+            String vendor = "db/vendor/" + product.toLowerCase(Locale.ROOT);
+            if (new ClassPathResource(vendor).exists()) {
+                List<Location> locations = new ArrayList<>(List.of(flyway.getLocations()));
+                locations.add(new Location("classpath:" + vendor));
+                flyway.locations(locations.toArray(Location[]::new));
             }
         };
     }

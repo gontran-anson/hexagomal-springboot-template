@@ -26,11 +26,24 @@ C'est tout : `POST/GET/PUT/PATCH/DELETE /users` fonctionnent, sont documentés d
 | --- | --- | --- |
 | `<Modèle>` | PascalCase, singulier | `User`, `BlogPost` |
 | `<champ>` | camelCase. Interdits : `id` (généré automatiquement), mots-clés Java, `command`, `model`, `entity`, `request`, `page`, `size`, `sort`, `include`, `version`, `createdAt`, `updatedAt` | `firstName` |
-| `<Type>` | `String` `Integer` `Long` `Double` `Boolean` `BigDecimal` `LocalDate` `Instant` `UUID` | `age:Integer` |
+| `<Type>` | `String` (255 caractères au plus) `Text` (texte long) `Integer` `Long` `Double` `Boolean` `BigDecimal` `LocalDate` `LocalDateTime` `Instant` `UUID` | `age:Integer` |
+| `Enum=A,B,C` | Énumération : un type `<Modèle><Champ>` du domaine (`PostStatus`), enregistré en clair (`VARCHAR`), filtrable. Valeurs en MAJUSCULES | `status:Enum=DRAFT,PUBLISHED` |
+| `<Type>:règle…` | Règles, cumulables (tableau ci-dessous) | `email:String:unique:email` |
 | `<Type>` = un modèle | **Référence** (belongsTo) vers un module déjà généré, ou vers lui-même si facultative (voir [Relations](#relations-entre-modèles)) | `author:User` |
 | `<Type>:optional` | Référence **facultative** (colonne `NULL` permise). `author:User?` aussi, entre guillemets sous zsh | `parent:Category:optional` |
 | `--plural` | Pluriel irrégulier (par défaut : règles anglaises simples, `Category` → `Categories`) | `--plural=People` |
 | `--access` | Avec l'outil d'authentification seulement : qui peut appeler le module. `roles` (défaut) : `@PreAuthorize` par action et rôles `post:read…delete` créés par la migration, donnés au profil `admin` ; `authenticated` : tout compte connecté ; `public` : sans jeton. Sans l'option, la question est posée. Un module généré avant l'outil est verrouillé par rôle à son ajout ([AUTH.md](AUTH.md)) | `--access=public` |
+
+### Règles
+
+| Règle | Sur | Effet |
+| --- | --- | --- |
+| `unique` | `String` `Integer` `Long` `UUID` `LocalDate` `LocalDateTime` `Instant` | Une valeur déjà prise par un autre élément → `409`. Contrôlée par le service (une ligne supprimée garde sa valeur, ADR-0009), colonne indexée |
+| `min=N` `max=N` | `String` `Text` : longueur ; `Integer` `Long` : bornes ; `BigDecimal` `Double` : bornes décimales | `@Size` / `@Min` / `@Max` / `@DecimalMin` / `@DecimalMax` → `400`. `String:max=N` : colonne `VARCHAR(N)` (4000 au plus, sinon `Text`) |
+| `email` `url` | `String` | Adresse e-mail (`@Email`), URL http(s) → `400` sinon |
+
+Les règles apparaissent dans la doc d'API (`/docs`) ; les tests générés en vérifient une (doublon → `409`, valeur
+hors règles → `400`) et leurs exemples les respectent. Un texte long (`Text`) est cherché par `q`, mais ne se trie pas.
 
 **Il n'écrase jamais rien** : si un seul des fichiers à créer existe déjà (ou si une migration crée déjà la
 table), il s'arrête sans rien écrire.
@@ -177,6 +190,9 @@ les fichiers comme du code écrit à la main. Les ajustements les plus courants 
 
 ## Limites connues
 
+- **`unique` sous forte concurrence** : le service vérifie puis enregistre ; deux créations simultanées de la même
+  valeur peuvent passer. Pour une garantie en base : index unique partiel (`WHERE "deleted_at" IS NULL`) en
+  migration, sur PostgreSQL, SQL Server ou SQLite.
 - **Update/Delete non transactionnels** : « existe ? puis enregistre » fait deux appels. Sans conséquence pour
   un CRUD simple ; voir [OUTILS.md › Transactions](OUTILS.md#transactions) pour un service qui écrit plusieurs fois.
 - **Référencer un module écrit à la main** : son test fonctionnel doit exposer `public static final String PATH`,

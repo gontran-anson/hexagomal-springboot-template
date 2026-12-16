@@ -30,7 +30,8 @@ import java.util.stream.Stream;
  *   java scripts/GenerateModule.java Post title:String --access=public     (outil auth : roles | authenticated | public)
  *   java scripts/GenerateModule.java --remove Post [--yes]
  *
- * Types : String Integer Long Double Boolean BigDecimal LocalDate Instant UUID, ou le nom d'un modèle déjà généré.
+ * Types : String Text Integer Long Double Boolean BigDecimal LocalDate LocalDateTime Instant UUID, Enum=A,B,C, ou le nom
+ * d'un modèle déjà généré. Règles après le type : unique, min=N, max=N, email, url (ex. email:String:unique:email).
  * N'écrase jamais rien : si un seul fichier existe déjà, aucun n'est écrit.
  * Documentation : docs/GENERATEUR.md
  */
@@ -41,12 +42,14 @@ public class GenerateModule {
     static final Map<String, Type> TYPES = new LinkedHashMap<>();
     static {
         TYPES.put("String", new Type(null, "NotBlank", "\"example\"", "\"example\"", "VARCHAR(255)"));
+        TYPES.put("Text", new Type(null, "NotBlank", "\"example\"", "\"example\"", "${text}"));   // texte long : String côté Java
         TYPES.put("Integer", new Type(null, "NotNull", "42", "42", "${integer}"));
         TYPES.put("Long", new Type(null, "NotNull", "42L", "42", "${bigint}"));
         TYPES.put("Double", new Type(null, "NotNull", "4.2", "4.2", "${double}"));
         TYPES.put("Boolean", new Type(null, "NotNull", "true", "true", "${boolean}"));
         TYPES.put("BigDecimal", new Type("java.math.BigDecimal", "NotNull", "new BigDecimal(\"9.99\")", "9.99", "NUMERIC(38, 2)"));
         TYPES.put("LocalDate", new Type("java.time.LocalDate", "NotNull", "LocalDate.parse(\"2026-01-31\")", "\"2026-01-31\"", "DATE"));
+        TYPES.put("LocalDateTime", new Type("java.time.LocalDateTime", "NotNull", "LocalDateTime.parse(\"2026-01-31T10:00:00\")", "\"2026-01-31T10:00:00\"", "${datetime}"));
         TYPES.put("Instant", new Type("java.time.Instant", "NotNull", "Instant.parse(\"2026-01-31T10:00:00Z\")", "\"2026-01-31T10:00:00Z\"", "${instant}"));
         TYPES.put("UUID", new Type("java.util.UUID", "NotNull", "UUID.fromString(\"00000000-0000-0000-0000-000000000001\")", "\"00000000-0000-0000-0000-000000000001\"", "${uuid}"));
     }
@@ -63,12 +66,56 @@ public class GenerateModule {
             "createdBy", "updatedBy", "audit");
 
     /**
+     * Règles d'un champ ({@code email:String:unique:max=120:email}). {@code min} / {@code max} : longueur d'un texte,
+     * bornes d'un nombre. {@code format} : {@code email} ou {@code url}.
+     */
+    record Rules(boolean unique, String min, String max, String format) {
+        static final Rules NONE = new Rules(false, null, null, null);
+
+        Rules with(String spec, String rule) {
+            if (rule.equals("unique")) return new Rules(true, min, max, format);
+            if (rule.equals("email") || rule.equals("url")) {
+                if (format != null) fail("« " + spec + " » : un seul format (email ou url).");
+                return new Rules(unique, min, max, rule);
+            }
+            if (rule.matches("(min|max)=-?\\d+(\\.\\d+)?")) {
+                String value = rule.substring(4);
+                return rule.startsWith("min") ? new Rules(unique, value, max, format) : new Rules(unique, min, value, format);
+            }
+            fail("« " + spec + " » : règle inconnue « " + rule + " » (unique, min=N, max=N, email, url, optional).");
+            return this;
+        }
+    }
+
+    /** Types où {@code unique} a un sens (égalité exacte, assez de valeurs possibles). */
+    static final Set<String> UNIQUE_TYPES = Set.of("String", "Integer", "Long", "UUID", "LocalDate", "LocalDateTime", "Instant");
+
+    /**
+     * @param type     le type déclaré ({@code String}, {@code Text}, {@code Enum}…) ; {@code java} : son type Java
+     *                 ({@code Text} → {@code String}, {@code Enum} → {@code PostStatus})
      * @param ref      le modèle référencé ({@code User}), ou {@code null} pour un champ simple
      * @param optional référence facultative ({@code author:User?}) : colonne NULL permise
+     * @param values   les valeurs d'un {@code Enum}
      */
-    record Field(String name, String type, String ref, String refTable, boolean optional) {
+    record Field(String name, String type, String java, String ref, String refTable, boolean optional, List<String> values, Rules rules) {
+        Field(String name, String type, String ref, String refTable, boolean optional) {
+            this(name, type, type, ref, refTable, optional, List.of(), Rules.NONE);
+        }
+
         Type t() {
-            return ref != null ? REFERENCE : TYPES.get(type);
+            if (ref != null) return REFERENCE;
+            if (type.equals("Enum")) {
+                int width = Math.max(50, values.stream().mapToInt(String::length).max().orElse(0));
+                return new Type("{{BASE}}.{{pkg}}.model." + java, "NotNull", java + "." + values.get(0), "\"" + values.get(0) + "\"",
+                        "VARCHAR(" + width + ")");
+            }
+            Type t = TYPES.get(type);
+            return type.equals("String") && rules.max() != null ? new Type(null, t.constraint(), t.javaSample(), t.jsonSample(),
+                    "VARCHAR(" + rules.max() + ")") : t;
+        }
+
+        boolean searchable() {
+            return ref == null && (type.equals("String") || type.equals("Text"));
         }
 
         String column() {
@@ -86,12 +133,146 @@ public class GenerateModule {
         }
     }
 
+    /** Une règle permise sur ce type, des bornes cohérentes, des exemples possibles (tests générés). */
+    static void checkRules(String spec, Field f) {
+        Rules r = f.rules();
+        String type = f.type();
+        boolean text = type.equals("String") || type.equals("Text");
+        boolean number = Set.of("Integer", "Long", "BigDecimal", "Double").contains(type);
+        if (r.unique() && !UNIQUE_TYPES.contains(type)) fail("« " + spec + " » : unique sur " + String.join(", ", new TreeSet<>(UNIQUE_TYPES)) + " seulement.");
+        if (r.format() != null && !type.equals("String")) fail("« " + spec + " » : " + r.format() + " s'applique à un String.");
+        if ((r.min() != null || r.max() != null) && !text && !number) fail("« " + spec + " » : min / max sur un texte (longueur) ou un nombre seulement.");
+        boolean integer = text || type.equals("Integer") || type.equals("Long");
+        for (String bound : java.util.Arrays.asList(r.min(), r.max())) {
+            if (bound != null && integer && !bound.matches("-?\\d+")) fail("« " + spec + " » : borne entière attendue (" + bound + ").");
+            if (bound != null && text && bound.startsWith("-")) fail("« " + spec + " » : longueur négative.");
+        }
+        if (r.min() != null && r.max() != null && new java.math.BigDecimal(r.min()).compareTo(new java.math.BigDecimal(r.max())) > 0) {
+            fail("« " + spec + " » : min > max.");
+        }
+        if (type.equals("String") && r.max() != null && Integer.parseInt(r.max()) > 4000) {
+            fail("« " + spec + " » : au-delà de 4000 caractères, utiliser Text (texte long).");
+        }
+        if (text && r.max() != null && Integer.parseInt(r.max()) == 0) fail("« " + spec + " » : max=0 (texte toujours vide).");
+        int needed = "email".equals(r.format()) ? (r.unique() ? 25 : 17) : "url".equals(r.format()) ? (r.unique() ? 28 : 19) : 0;
+        if (needed > 0 && r.max() != null && Integer.parseInt(r.max()) < needed) {
+            fail("« " + spec + " » : max=" + r.max() + " trop court pour un exemple de " + r.format() + " (" + needed + " au moins).");
+        }
+    }
+
+    /** Annotations de validation des règles ({@code @Size}, {@code @Min}, {@code @Email}…), suivies d'une espace. */
+    static String validations(Field f) {
+        Rules r = f.rules();
+        List<String> out = new ArrayList<>();
+        boolean text = f.type().equals("String") || f.type().equals("Text");
+        if (text && (r.min() != null || r.max() != null)) {
+            out.add("@Size(" + (r.min() != null ? "min = " + r.min() : "") + (r.min() != null && r.max() != null ? ", " : "")
+                    + (r.max() != null ? "max = " + r.max() : "") + ")");
+        } else if (f.type().equals("Integer") || f.type().equals("Long")) {
+            if (r.min() != null) out.add("@Min(" + r.min() + ")");
+            if (r.max() != null) out.add("@Max(" + r.max() + ")");
+        } else if (f.type().equals("BigDecimal") || f.type().equals("Double")) {
+            if (r.min() != null) out.add("@DecimalMin(\"" + r.min() + "\")");
+            if (r.max() != null) out.add("@DecimalMax(\"" + r.max() + "\")");
+        }
+        if ("email".equals(r.format())) out.add("@Email");
+        if ("url".equals(r.format())) out.add("@Pattern(regexp = \"https?://\\\\S+\", message = \"must be an http(s) URL\")");
+        return out.isEmpty() ? "" : String.join(" ", out) + " ";
+    }
+
+    /** Les imports de {@link #validations}. */
+    static List<String> validationImports(Field f) {
+        String v = validations(f);
+        return java.util.stream.Stream.of("Size", "Min", "Max", "DecimalMin", "DecimalMax", "Email", "Pattern")
+                .filter(a -> v.contains("@" + a + "(") || v.contains("@" + a + " ")).map(a -> "jakarta.validation.constraints." + a).toList();
+    }
+
+    /** Annotations JPA avant {@code @Column} : texte long, énumération (en clair, VARCHAR sur toutes les bases). */
+    static String columnAnnotations(Field f) {
+        return switch (f.type()) {
+            case "Text" -> "    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)\n";
+            case "Enum" -> "    @Enumerated(EnumType.STRING)\n    @JdbcTypeCode(SqlTypes.VARCHAR)\n";
+            default -> "";
+        };
+    }
+
+    /** Valeur d'exemple d'un texte, dans ses règles (longueur, format) : « example » si possible. */
+    static String sampleText(Field f) {
+        Rules r = f.rules();
+        String s = "email".equals(r.format()) ? "alice@example.com" : "url".equals(r.format()) ? "https://example.com" : "example";
+        if (r.min() != null && s.length() < Integer.parseInt(r.min())) s += "x".repeat(Integer.parseInt(r.min()) - s.length());
+        if (r.max() != null && s.length() > Integer.parseInt(r.max())) s = s.substring(0, Integer.parseInt(r.max()));
+        return s;
+    }
+
+    /** Valeur d'exemple d'un nombre : {@code fallback}, ramenée dans ses bornes. */
+    static String sampleNumber(Field f, String fallback) {
+        java.math.BigDecimal v = new java.math.BigDecimal(fallback);
+        if (f.rules().min() != null && v.compareTo(new java.math.BigDecimal(f.rules().min())) < 0) v = new java.math.BigDecimal(f.rules().min());
+        if (f.rules().max() != null && v.compareTo(new java.math.BigDecimal(f.rules().max())) > 0) v = new java.math.BigDecimal(f.rules().max());
+        String out = v.toPlainString();
+        return f.type().equals("Double") && !out.contains(".") ? out + ".0" : out;
+    }
+
+    /** Valeur d'exemple en Java, dans les règles du champ. Unique : une nouvelle à chaque évaluation. */
+    static String javaSample(Field f) {
+        if (f.ref() != null) return f.t().javaSample();
+        if (f.rules().unique()) return uniqueSample(f);
+        return switch (f.type()) {
+            case "String", "Text" -> "\"" + sampleText(f) + "\"";
+            case "Integer" -> sampleNumber(f, "42");
+            case "Long" -> sampleNumber(f, "42") + "L";
+            case "Double" -> sampleNumber(f, "4.2");
+            case "BigDecimal" -> "new BigDecimal(\"" + sampleNumber(f, "9.99") + "\")";
+            default -> f.t().javaSample();
+        };
+    }
+
+    /** Valeur d'exemple en JSON (corps des tests fonctionnels ; un champ unique y est remplacé à chaque appel). */
+    static String jsonSample(Field f) {
+        if (f.ref() != null) return f.t().jsonSample();
+        return switch (f.type()) {
+            case "String", "Text" -> "\"" + sampleText(f) + "\"";
+            case "Integer", "Long" -> sampleNumber(f, "42");
+            case "Double" -> sampleNumber(f, "4.2");
+            case "BigDecimal" -> sampleNumber(f, "9.99");
+            default -> f.t().jsonSample();
+        };
+    }
+
+    /** Expression Java d'une valeur unique (tests : plusieurs créations ne se gênent pas), dans les règles du champ. */
+    static String uniqueSample(Field f) {
+        String random = "java.util.UUID.randomUUID().toString().substring(0, 8)";
+        String rnd = "java.util.concurrent.ThreadLocalRandom.current()";
+        Rules r = f.rules();
+        return switch (f.type()) {
+            case "String" -> {
+                if ("email".equals(r.format())) yield "\"user-\" + " + random + " + \"@example.com\"";
+                if ("url".equals(r.format())) yield "\"https://example.com/\" + " + random;
+                int max = r.max() == null ? 16 : Math.min(16, Integer.parseInt(r.max()));
+                String value = max == 16 ? "\"example-\" + " + random
+                        : "java.util.UUID.randomUUID().toString().replace(\"-\", \"\").substring(0, " + max + ")";
+                int min = r.min() == null ? 0 : Integer.parseInt(r.min());
+                yield min > max ? value + " + \"" + "x".repeat(min - max) + "\"" : value;
+            }
+            case "Integer" -> rnd + ".nextInt(" + (r.min() == null ? "1" : r.min()) + ", "
+                    + (r.max() == null ? "Integer.MAX_VALUE" : r.max() + " + 1") + ")";
+            case "Long" -> rnd + ".nextLong(" + (r.min() == null ? "1L" : r.min() + "L") + ", "
+                    + (r.max() == null ? "Long.MAX_VALUE" : r.max() + "L + 1") + ")";
+            case "LocalDate" -> "java.time.LocalDate.of(2000, 1, 1).plusDays(" + rnd + ".nextInt(1_000_000))";
+            case "LocalDateTime" -> "java.time.LocalDateTime.of(2000, 1, 1, 0, 0).plusSeconds(" + rnd + ".nextLong(1_000_000_000L))";
+            case "Instant" -> "java.time.Instant.parse(\"2000-01-01T00:00:00Z\").plusSeconds(" + rnd + ".nextLong(1_000_000_000L))";
+            default -> "java.util.UUID.randomUUID()";
+        };
+    }
+
     static final String USAGE = """
             Usage : java scripts/GenerateModule.java <Modèle> <champ:Type>... [--plural=<Pluriel>] [--access=roles|authenticated|public]
                     java scripts/GenerateModule.java --remove <Modèle> [--yes]
               ex.   java scripts/GenerateModule.java User firstName:String email:String age:Integer
-                    java scripts/GenerateModule.java Post title:String author:User
-            Types : %s, ou le nom d'un modèle déjà généré (référence)""".formatted(String.join(" ", TYPES.keySet()));
+                    java scripts/GenerateModule.java Post title:String:max=120 status:Enum=DRAFT,PUBLISHED author:User
+            Types : %s, Enum=A,B,C, ou le nom d'un modèle déjà généré (référence)
+            Règles : nom:Type:règle… — unique, min=N, max=N (longueur d'un texte, bornes d'un nombre), email, url""".formatted(String.join(" ", TYPES.keySet()));
 
     public static void main(String[] args) throws IOException {
         if (args.length == 1 && args[0].equals("--protect")) {
@@ -139,18 +320,33 @@ public class GenerateModule {
         List<Field> fields = new ArrayList<>();
         for (String spec : positional.subList(1, positional.size())) {
             String[] parts = spec.split(":");
-            // Référence facultative : author:User:optional (ou "author:User?", entre guillemets sous zsh).
-            boolean optionalSuffix = parts.length == 3 && parts[2].equals("optional");
-            if (parts.length != 2 && !optionalSuffix) fail("Champ invalide « " + spec + " » : forme attendue nom:Type.\n" + USAGE);
-            String name = parts[0], type = parts[1] + (optionalSuffix ? "?" : "");
+            if (parts.length < 2) fail("Champ invalide « " + spec + " » : forme attendue nom:Type.\n" + USAGE);
+            String name = parts[0], type = parts[1];
             if (!name.matches("[a-z][A-Za-z0-9]*")) fail("Nom de champ invalide « " + name + " » : camelCase attendu.");
 
             Field field;
+            // Référence facultative : author:User:optional (ou "author:User?", entre guillemets sous zsh).
             boolean optional = type.endsWith("?");
             if (optional) type = type.substring(0, type.length() - 1);
-            if (TYPES.containsKey(type) && !optional) {
-                field = new Field(name, type, null, null, false);
-            } else if (type.matches("[A-Z][A-Za-z0-9]*") && !TYPES.containsKey(type)) {
+            Rules rules = Rules.NONE;
+            for (String rule : List.of(parts).subList(2, parts.length)) {
+                if (rule.equals("optional")) optional = true;
+                else rules = rules.with(spec, rule);
+            }
+            List<String> values = List.of();
+            if (type.startsWith("Enum=")) {
+                values = List.of(type.substring("Enum=".length()).split(","));
+                if (!values.stream().allMatch(v -> v.matches("[A-Z][A-Z0-9_]*")) || new HashSet<>(values).size() != values.size()) {
+                    fail("« " + spec + " » : valeurs en MAJUSCULES, distinctes, séparées par des virgules (status:Enum=DRAFT,PUBLISHED).");
+                }
+                type = "Enum";
+            }
+            if ((TYPES.containsKey(type) || type.equals("Enum")) && !optional) {
+                String java = type.equals("Text") ? "String" : type.equals("Enum") ? model + capitalize(name) : type;
+                field = new Field(name, type, java, null, null, false, values, rules);
+                checkRules(spec, field);
+            } else if (type.matches("[A-Z][A-Za-z0-9]*") && !TYPES.containsKey(type) && !type.equals("Enum")) {
+                if (rules != Rules.NONE) fail("« " + spec + " » : pas de règle sur une référence (seulement :optional).");
                 String refTable;
                 if (type.equals(model)) {
                     // Auto-référence (parent:Category?) : obligatoire, la 1re ligne ne pourrait jamais être créée.
@@ -247,27 +443,45 @@ public class GenerateModule {
         vars.put("pkg", model.toLowerCase());
         vars.put("path", separated(plural, "-"));
         vars.put("table", separated(plural, "_"));
-        vars.put("params", join(fields, f -> f.type() + " " + f.name(), ", "));
+        vars.put("params", join(fields, f -> f.java() + " " + f.name(), ", "));
         // En-tête des records de premier niveau : un champ par ligne au-delà de 3 champs.
         String wrap = fields.size() > 3 ? ",\n        " : ", ";
         String open = fields.size() > 3 ? "\n        " : "";
-        vars.put("recordParams", open + join(fields, f -> f.type() + " " + f.name(), wrap));
+        vars.put("recordParams", open + join(fields, f -> f.java() + " " + f.name(), wrap));
         vars.put("versionParam", wrap + "Long version");
         vars.put("auditParam", wrap + "Audit audit");
         vars.put("auditFields", wrap + "Instant createdAt" + wrap + "String createdBy" + wrap + "Instant updatedAt" + wrap + "String updatedBy");
-        vars.put("validatedParams", open + join(fields, f -> (f.optional() ? "" : "@" + f.t().constraint() + " ") + f.type() + " " + f.name(), wrap));
+        vars.put("validatedParams", open + join(fields, f -> (f.optional() ? "" : "@" + f.t().constraint() + " ") + validations(f) + f.java() + " " + f.name(), wrap));
         vars.put("args", join(fields, Field::name, ", "));
         vars.put("commandArgs", join(fields, f -> "command." + f.name() + "()", ", "));
         vars.put("modelArgs", join(fields, f -> "model." + f.name() + "()", ", "));
         vars.put("requireNonNull", join(fields.stream().filter(f -> !f.optional()).toList(),
                 f -> "        Objects.requireNonNull(" + f.name() + ", \"" + f.name() + "\");", "\n"));
-        vars.put("entityFields", join(fields, f -> "    @Column(name = \"" + f.column() + "\"" + (f.optional() ? "" : ", nullable = false")
-                + ")\n    private " + f.type() + " " + f.name() + ";", "\n\n"));
+        vars.put("entityFields", join(fields, f -> columnAnnotations(f) + "    @Column(name = \"" + f.column() + "\"" + (f.optional() ? "" : ", nullable = false")
+                + (f.type().equals("Text") ? ", length = Integer.MAX_VALUE" : f.rules().max() != null && f.type().equals("String") ? ", length = " + f.rules().max() : "")
+                + ")\n    private " + f.java() + " " + f.name() + ";", "\n\n"));
         vars.put("entityAssign", join(fields, f -> "        this." + f.name() + " = " + f.name() + ";", "\n"));
-        vars.put("javaSamples", join(fields, f -> f.optional() ? "null" : f.t().javaSample(), ", "));
-        vars.put("jsonBody", "{" + join(fields, f -> "\"" + f.name() + "\": " + (f.optional() ? "null" : f.t().jsonSample()), ", ") + "}");
+        vars.put("javaSamples", join(fields, f -> f.optional() ? "null" : javaSample(f), ", "));
+        vars.put("jsonBody", "{" + join(fields, f -> "\"" + f.name() + "\": " + (f.optional() ? "null" : jsonSample(f)), ", ") + "}");
         vars.put("fieldNames", join(fields, f -> "\"" + f.name() + "\"", ", "));
         vars.put("firstField", fields.get(0).name());
+
+        // --- Unicité (règle unique) ------------------------------------------------------------------
+        List<Field> uniques = fields.stream().filter(f -> f.rules().unique()).toList();
+        for (String key : List.of("uniqueCreate", "uniqueUpdate")) {
+            String id = key.equals("uniqueCreate") ? "null" : "id";
+            vars.put(key, join(uniques, f -> "        if (taken(\"" + f.name() + "\", command." + f.name() + "(), " + id
+                    + ")) throw new ConflictException(\"" + f.name() + " already used: \" + command." + f.name() + "());\n", ""));
+        }
+        vars.put("taken", uniques.isEmpty() ? "" : """
+
+                    /** Unicité : un autre {{M}} (non supprimé) a déjà cette valeur. */
+                    // ponytail: lire puis écrire n'est pas atomique : deux créations simultanées peuvent passer. Index unique
+                    // partiel (WHERE "deleted_at" IS NULL) en migration sur PostgreSQL / SQL Server / SQLite si ça compte.
+                    private boolean taken(String field, Object value, UUID id) {
+                        return {{ms}}.findAll(PageQuery.of(0, 2).in(field, List.of(value))).items().stream().anyMatch(m -> !m.id().equals(id));
+                    }
+                """.replace("{{M}}", model).replace("{{ms}}", vars.get("ms")));
 
         // --- Références vers d'autres modèles -------------------------------------------------------
         vars.put("m", decapitalize(model));
@@ -294,12 +508,13 @@ public class GenerateModule {
         vars.put("includeDoc", includeDoc(refFields.stream().map(Field::relation).toList()));
         listVars();
         vars.put("bodyArgs", requiredRefs().isEmpty() ? "" : ".formatted(" + join(requiredRefs(), f -> f.ref() + "CrudTest.createOne(api)", ", ") + ")");
+        vars.put("bodyReturn", bodyReturn());
     }
 
     /** Filtre « égal à l'une des valeurs » : types à égalité exacte. */
-    static final Set<String> IN_TYPES = Set.of("String", "Boolean", "UUID", "Integer", "Long", "LocalDate");
+    static final Set<String> IN_TYPES = Set.of("String", "Boolean", "UUID", "Integer", "Long", "LocalDate", "Enum");
     /** Filtre par bornes (…From, …To) : types ordonnés. */
-    static final Set<String> RANGE_TYPES = Set.of("Integer", "Long", "BigDecimal", "Double", "LocalDate", "Instant");
+    static final Set<String> RANGE_TYPES = Set.of("Integer", "Long", "BigDecimal", "Double", "LocalDate", "LocalDateTime", "Instant");
 
     /** La liste : ?sort=, un filtre par champ (égalité ou bornes), et createdAtFrom / createdAtTo. */
     void listVars() {
@@ -307,27 +522,27 @@ public class GenerateModule {
                 "@RequestParam(defaultValue = \"20\") int size", "@RequestParam(required = false) String sort"));
         List<String> docs = new ArrayList<>();
         StringBuilder query = new StringBuilder("PageQuery.of(page, size).sortedBy(Sorting.parse(sort, SORTABLE))");
-        List<String[]> filters = new ArrayList<>();   // {nom Java, type, exemple}
+        List<String[]> filters = new ArrayList<>();   // {nom Java, type, exemple, type Java}
         for (Field f : fields) {
             String type = f.ref() != null ? "UUID" : f.type();
-            String example = f.ref() != null ? "3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10" : f.t().jsonSample().replace("\"", "");
-            filters.add(new String[]{f.name(), type, example});
+            String example = f.ref() != null ? "3f2a9c1e-8b7d-4e21-9a55-0c6f1d2b7e10" : jsonSample(f).replace("\"", "");
+            filters.add(new String[]{f.name(), type, example, f.java()});
         }
-        filters.add(new String[]{"createdAt", "Instant", "2026-01-31T10:00:00Z"});
+        filters.add(new String[]{"createdAt", "Instant", "2026-01-31T10:00:00Z", "Instant"});
         Set<String> names = new HashSet<>(List.of("page", "size", "sort", "include"));
         for (String[] f : filters) {
-            String name = f[0], type = f[1], example = f[2];
+            String name = f[0], type = f[1], example = f[2], java = f[3];
             String format = type.equals("LocalDate") ? "@DateTimeFormat(iso = DateTimeFormat.ISO.DATE) "
-                    : type.equals("Instant") ? "@DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) " : "";
+                    : type.equals("Instant") || type.equals("LocalDateTime") ? "@DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) " : "";
             if (IN_TYPES.contains(type)) {
-                params.add("@RequestParam(required = false) " + format + "List<" + type + "> " + name);
+                params.add("@RequestParam(required = false) " + format + "List<" + java + "> " + name);
                 docs.add("@param " + name + " filtre : {@code " + name + "} vaut l'une de ces valeurs (séparées par des virgules). Ex. {@code " + example + "}");
                 query.append("\n                .in(\"").append(name).append("\", ").append(name).append(")");
                 if (!names.add(name)) fail("Champ « " + name + " » : nom réservé à la liste.");
             }
             if (RANGE_TYPES.contains(type)) {
-                params.add("@RequestParam(required = false) " + format + type + " " + name + "From");
-                params.add("@RequestParam(required = false) " + format + type + " " + name + "To");
+                params.add("@RequestParam(required = false) " + format + java + " " + name + "From");
+                params.add("@RequestParam(required = false) " + format + java + " " + name + "To");
                 docs.add("@param " + name + "From filtre : {@code " + name + "} supérieur ou égal à. Ex. {@code " + example + "}");
                 docs.add("@param " + name + "To filtre : {@code " + name + "} inférieur ou égal à. Ex. {@code " + example + "}");
                 query.append("\n                .between(\"").append(name).append("\", ").append(name).append("From, ").append(name).append("To)");
@@ -336,15 +551,17 @@ public class GenerateModule {
                 }
             }
         }
-        List<String> texts = fields.stream().filter(f -> f.ref() == null && f.type().equals("String")).map(Field::name).toList();
+        List<String> texts = fields.stream().filter(Field::searchable).map(Field::name).toList();
         if (!texts.isEmpty()) {
             if (!names.add("q")) fail("Champ « q » : nom réservé à la recherche de la liste (renommez-le).");
             params.add("@RequestParam(required = false) String q");
-            docs.add("@param q recherche : texte contenu dans " + String.join(", ", texts) + " (sans tenir compte de la casse). Ex. {@code exam}");
+            docs.add("@param q recherche dans " + String.join(", ", texts) + ", sans tenir compte de la casse : texte contenu, ou début"
+                    + " de mots quand la recherche plein texte est active. Ex. {@code exam}");
             query.append("\n                .search(q, ").append(join(texts, n -> "\"" + n + "\"", ", ")).append(")");
         }
         params.add("@RequestParam(required = false) String include");
-        List<String> sortable = new ArrayList<>(fields.stream().map(Field::name).toList());
+        // Un texte long ne se trie pas (CLOB : refusé par Oracle).
+        List<String> sortable = new ArrayList<>(fields.stream().filter(f -> !f.type().equals("Text")).map(Field::name).toList());
         sortable.addAll(List.of("createdAt", "updatedAt"));
         vars.put("listParams", String.join(",\n            ", params));
         vars.put("listDoc", String.join("\n     * ", docs));
@@ -352,9 +569,12 @@ public class GenerateModule {
         vars.put("sortable", join(sortable, n -> "\"" + n + "\"", ", "));
         vars.put("sortDoc", String.join(", ", sortable));
         // Test fonctionnel : filtre sur le premier champ à égalité (hors référence), avec sa valeur d'exemple.
-        vars.put("searchParam", texts.isEmpty() ? "" : "&q=XAMPL");   // « example », valeur d'exemple d'un texte
-        vars.put("filterParam", fields.stream().filter(f -> f.ref() == null && IN_TYPES.contains(f.type())).findFirst()
-                .map(f -> "&" + f.name() + "=" + f.t().jsonSample().replace("\"", "")).orElse(""));
+        // « example » : début de la valeur d'exemple d'un texte (les uniques aussi, sauf très courts).
+        // Début de mot : vrai pour LIKE comme pour l'index plein texte (./hexa search:index).
+        vars.put("searchParam", fields.stream().filter(f -> f.searchable() && f.rules().format() == null).anyMatch(f -> (f.rules().unique()
+                ? uniqueSample(f) : "\"" + sampleText(f)).startsWith("\"examp")) ? "&q=EXAMP" : "");
+        vars.put("filterParam", fields.stream().filter(f -> f.ref() == null && IN_TYPES.contains(f.type()) && !f.rules().unique()).findFirst()
+                .map(f -> "&" + f.name() + "=" + jsonSample(f).replace("\"", "")).orElse(""));
     }
 
     void run() throws IOException {
@@ -362,6 +582,7 @@ public class GenerateModule {
         String M = model;
 
         files.put(src("domain", "main", "model/" + M), model());
+        for (Field f : fields) if (f.type().equals("Enum")) files.put(src("domain", "main", "model/" + f.java()), enumType(f));
         files.put(src("domain", "main", "port/api/" + M + "ServicePort"), servicePort());
         files.put(src("domain", "main", "port/spi/" + M + "PersistencePort"), persistencePort());
         files.put(src("domain", "main", "service/" + M + "Service"), service());
@@ -453,6 +674,18 @@ public class GenerateModule {
                 """, imports(true, "java.util.Objects", "java.util.UUID", "{{BASE}}.common.model.Audit"));
     }
 
+    /** Les valeurs d'un champ {@code Enum} : un type du domaine, enregistré en clair (VARCHAR). */
+    String enumType(Field f) {
+        return render("""
+                package {{BASE}}.{{pkg}}.model;
+
+                /** Valeurs de {@code {{M}}.%s} (généré). En ajouter une : ici ; la colonne est un VARCHAR (pas de migration). */
+                public enum %s {
+                    %s
+                }
+                """.formatted(f.name(), f.java(), String.join(", ", f.values())), "");
+    }
+
     String servicePort() {
         return render("""
                 package {{BASE}}.{{pkg}}.port.api;
@@ -540,7 +773,7 @@ public class GenerateModule {
 
                     @Override
                     public {{M}} create(Command command) {
-                {{refChecks}}        return {{ms}}.save(new {{M}}(Uuids.v7(), {{commandArgs}}, null, null));
+                {{refChecks}}{{uniqueCreate}}        return {{ms}}.save(new {{M}}(Uuids.v7(), {{commandArgs}}, null, null));
                     }
 
                     @Override
@@ -559,7 +792,7 @@ public class GenerateModule {
                         if (version != null && !version.equals(current.version())) {
                             throw new ConflictException("{{M}} " + id + " has changed: version " + current.version() + ", not " + version);
                         }
-                {{selfChecks}}{{refChecks}}        return {{ms}}.save(new {{M}}(id, {{commandArgs}}, current.version(), current.audit()));
+                {{selfChecks}}{{refChecks}}{{uniqueUpdate}}        return {{ms}}.save(new {{M}}(id, {{commandArgs}}, current.version(), current.audit()));
                     }
 
                     @Override
@@ -572,7 +805,7 @@ public class GenerateModule {
                     public List<{{M}}> getAll(Collection<UUID> ids) {
                         return {{ms}}.findAllByIds(ids);
                     }
-                {{listBy}}}
+                {{taken}}{{listBy}}}
                 """.replace("{{listBy}}", join(refFields, f -> """
 
                     @Override
@@ -662,7 +895,7 @@ public class GenerateModule {
                         assertThat(service.listBy%2$s(List.of())).isEmpty();
                     }
                 """.formatted(separated(f.relation(), "_"), f.Relation(),
-                join(fields, g -> g == f ? "KNOWN_REFERENCE" : g.optional() ? "null" : g.t().javaSample(), ", ")), "");
+                join(fields, g -> g == f ? "KNOWN_REFERENCE" : g.optional() ? "null" : javaSample(g), ", ")), "");
         List<String> extra = new ArrayList<>(List.of("{{BASE}}.common.exception.NotFoundException", "{{BASE}}.common.model.Page",
                 "{{BASE}}.common.exception.ConflictException",
                 "{{BASE}}.common.model.PageQuery", "{{BASE}}.{{pkg}}.model.{{M}}", "{{BASE}}.{{pkg}}.fake.InMemory{{M}}Persistence",
@@ -812,9 +1045,18 @@ public class GenerateModule {
                         return new {{M}}(id, {{args}}, version, audit());
                     }
                 }
-                """, imports(true, "{{BASE}}.common.adapter.persistence.AuditableEntity", "{{BASE}}.{{pkg}}.model.{{M}}",
+                """, imports(true, entityImports()));
+    }
+
+    String[] entityImports() {
+        List<String> all = new ArrayList<>(List.of("{{BASE}}.common.adapter.persistence.AuditableEntity", "{{BASE}}.{{pkg}}.model.{{M}}",
                 "jakarta.persistence.Column", "jakarta.persistence.Entity", "jakarta.persistence.Id",
                 "jakarta.persistence.Table", "jakarta.persistence.Version", "java.util.UUID"));
+        if (fields.stream().anyMatch(f -> f.type().equals("Text") || f.type().equals("Enum"))) {
+            all.addAll(List.of("org.hibernate.annotations.JdbcTypeCode", "org.hibernate.type.SqlTypes"));
+        }
+        if (fields.stream().anyMatch(f -> f.type().equals("Enum"))) all.addAll(List.of("jakarta.persistence.EnumType", "jakarta.persistence.Enumerated"));
+        return all.toArray(String[]::new);
     }
 
     String springDataRepository() {
@@ -908,6 +1150,13 @@ public class GenerateModule {
             sql.append("CREATE INDEX \"idx_").append(table).append("_").append(f.column()).append("\" ON \"")
                     .append(table).append("\" (\"").append(f.column()).append("\");\n");
         }
+        // unique : contrôlé par le service (les lignes supprimées gardent leur valeur, ADR-0009) ; l'index rend ce contrôle rapide.
+        for (Field f : fields) {
+            if (!f.rules().unique()) continue;
+            String table = vars.get("table");
+            sql.append("CREATE INDEX \"idx_").append(table).append("_").append(f.column()).append("\" ON \"")
+                    .append(table).append("\" (\"").append(f.column()).append("\");\n");
+        }
         if ("roles".equals(access)) sql.append("\n").append(roleInserts(vars.get("role"), vars.get("Ms")));
         return sql.toString();
     }
@@ -930,11 +1179,12 @@ public class GenerateModule {
     String request() {
         List<String> extra = new ArrayList<>(fields.stream().filter(f -> !f.optional())
                 .map(f -> "jakarta.validation.constraints." + f.t().constraint()).distinct().toList());
+        fields.forEach(f -> extra.addAll(validationImports(f)));
         extra.add("{{BASE}}.{{pkg}}.port.api.{{M}}ServicePort");
         extra.add("{{BASE}}.{{pkg}}.model.{{M}}");
         String params = join(fields, f -> " * @param " + f.name() + " " + (f.ref() != null
                 ? (f.optional() ? "facultatif : identifiant d'un " : "identifiant d'un ") + f.ref() + " existant"
-                : f.t().constraint().equals("NotBlank") ? "obligatoire, non vide" : "obligatoire")
+                : (f.t().constraint().equals("NotBlank") ? "obligatoire, non vide" : "obligatoire") + ruleDoc(f))
                 + ". Ex. {@code " + docExample(f) + "}", "\n");
         return render("""
                 package {{BASE}}.{{pkg}}.controller;
@@ -1122,7 +1372,10 @@ public class GenerateModule {
                 "org.springframework.format.annotation.DateTimeFormat"));
         if (refs) extra.add("{{BASE}}.common.exception.BusinessRuleException");
         if (fields.stream().anyMatch(f -> f.ref() != null || IN_TYPES.contains(f.type()))) extra.add("java.util.List");
-        for (Field f : fields) if (f.ref() == null && RANGE_TYPES.contains(f.type()) && f.t().importName() != null) extra.add(f.t().importName());
+        for (Field f : fields) {
+            boolean filtered = RANGE_TYPES.contains(f.type()) || f.type().equals("Enum");
+            if (f.ref() == null && filtered && f.t().importName() != null) extra.add(f.t().importName());
+        }
         if ("roles".equals(access)) extra.add("org.springframework.security.access.prepost.PreAuthorize");
         return render("""
                 package {{BASE}}.{{pkg}}.controller;
@@ -1389,7 +1642,7 @@ public class GenerateModule {
                     }
 
                     static String body(FunctionalTest api) throws Exception {
-                        return BODY{{bodyArgs}};
+                {{bodyReturn}}
                     }
 
                     @Test
@@ -1501,9 +1754,65 @@ public class GenerateModule {
                         assertThat(get(PATH + "/00000000-0000-0000-0000-000000000000").status()).isEqualTo(404);
                         assertThat(send("DELETE", PATH + "/00000000-0000-0000-0000-000000000000", null).status()).isEqualTo(404);
                     }
-                """ + refTests + includeTest + accessTests() + """
+                """ + refTests + includeTest + ruleTests() + accessTests() + """
                 }
                 """, imports(false, extra.toArray(String[]::new)));
+    }
+
+    /** Corps de {@code body(api)} : BODY, avec une valeur neuve pour chaque champ unique (plusieurs créations par test). */
+    String bodyReturn() {
+        List<Field> uniques = fields.stream().filter(f -> f.rules().unique()).toList();
+        if (uniques.isEmpty()) return "        return BODY" + vars.get("bodyArgs") + ";";
+        return "        ObjectNode body = (ObjectNode) api.json(BODY" + vars.get("bodyArgs") + ");\n" + join(uniques, f -> "        body.put(\"" + f.name()
+                + "\", " + uniqueSample(f) + (Set.of("String", "Integer", "Long").contains(f.type()) ? "" : ".toString()") + ");   // unique\n", "")
+                + "        return body.toString();";
+    }
+
+    /** Règles : un doublon d'un champ unique → 409 ; une valeur hors règles (bornes, format) → 400. */
+    String ruleTests() {
+        StringBuilder out = new StringBuilder();
+        fields.stream().filter(f -> f.rules().unique()).findFirst().ifPresent(f -> out.append("""
+
+                    @Test
+                    void a_duplicate_%s_is_a_conflict() throws Exception {
+                        String body = body(this);
+
+                        assertThat(send("POST", PATH, body).status()).isEqualTo(201);
+                        assertThat(send("POST", PATH, body).status()).isEqualTo(409);
+                    }
+                """.formatted(separated(f.name(), "_"))));
+        fields.stream().filter(f -> invalidSample(f) != null).findFirst().ifPresent(f -> out.append("""
+
+                    @Test
+                    void a_%s_out_of_its_rules_is_400() throws Exception {
+                        ObjectNode body = (ObjectNode) json(body(this));
+                        body.put("%s", %s);
+
+                        Reply reply = send("POST", PATH, body.toString());
+                        assertThat(reply.status()).isEqualTo(400);
+                        assertThat(reply.body().at("/errors/%s").isMissingNode()).isFalse();
+                    }
+                """.formatted(separated(f.name(), "_"), f.name(), invalidSample(f), f.name())));
+        return out.toString();
+    }
+
+    /** Une valeur JSON (expression Java pour {@code ObjectNode.put}) qui enfreint les règles du champ, ou {@code null}. */
+    static String invalidSample(Field f) {
+        Rules r = f.rules();
+        if ("email".equals(r.format())) return "\"not-an-email\"";
+        if ("url".equals(r.format())) return "\"example.com\"";
+        boolean text = f.type().equals("String") || f.type().equals("Text");
+        if (text && r.max() != null) return "\"x\".repeat(" + (Integer.parseInt(r.max()) + 1) + ")";
+        if (text && r.min() != null && Integer.parseInt(r.min()) > 1) return "\"x\".repeat(" + (Integer.parseInt(r.min()) - 1) + ")";
+        if (text) return null;
+        String bound = r.max() != null ? r.max() : r.min();
+        if (bound == null) return null;
+        java.math.BigDecimal out = new java.math.BigDecimal(bound).add(r.max() != null ? java.math.BigDecimal.ONE : java.math.BigDecimal.ONE.negate());
+        return switch (f.type()) {
+            case "Integer", "Long" -> out.toPlainString() + "L";
+            case "Double" -> out.toPlainString() + "d";
+            default -> "new java.math.BigDecimal(\"" + out.toPlainString() + "\")";
+        };
     }
 
     /** Outil auth : qui passe (anonyme, compte sans le rôle). */
@@ -1679,6 +1988,12 @@ public class GenerateModule {
                             || text.startsWith("-- Index (./hexa index:add)") && text.contains(" ON \"" + table + "\" (")) migrations.add(p);
                 }
             }
+            Path vendors = migrationDir.resolveSibling("vendor");   // index plein texte (./hexa search:index)
+            if (Files.isDirectory(vendors)) {
+                try (Stream<Path> files = Files.walk(vendors)) {
+                    files.filter(p -> p.getFileName().toString().endsWith("__fulltext_" + table + ".sql")).forEach(migrations::add);
+                }
+            }
         }
 
         // Un autre module qui importe celui-ci ne compilerait plus : on refuse plutôt que de casser le build.
@@ -1718,7 +2033,17 @@ public class GenerateModule {
                 for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
             }
         }
-        for (Path m : migrations) Files.delete(m);
+        for (Path m : migrations) {
+            Files.delete(m);
+            if (m.getParent().getParent().getFileName().toString().equals("vendor")) {
+                try (Stream<Path> left = Files.list(m.getParent())) {
+                    if (left.findAny().isEmpty()) Files.delete(m.getParent());
+                }
+                try (Stream<Path> left = Files.list(m.getParent().getParent())) {
+                    if (left.findAny().isEmpty()) Files.delete(m.getParent().getParent());
+                }
+            }
+        }
         Path config = root.resolve(CONFIG);
         if (Files.exists(config)) {
             String text = Files.readString(config);
@@ -1732,7 +2057,10 @@ public class GenerateModule {
 
     /** Remplace %s par les imports, puis {{x}} par les variables. */
     String render(String template, String imports) {
-        return substitute(template.replaceFirst("%s\n", Matcher.quoteReplacement(imports)));
+        String out = substitute(template.replaceFirst("%s\n", Matcher.quoteReplacement(imports)));
+        Matcher pkg = Pattern.compile("(?m)^package ([\\w.]+);").matcher(out);
+        // Un type du même package (énumération du modèle) ne s'importe pas.
+        return pkg.find() ? out.replaceAll("(?m)^import " + Pattern.quote(pkg.group(1)) + "\\.\\w+;\\n", "") : out;
     }
 
     String substitute(String text) {
@@ -1781,18 +2109,37 @@ public class GenerateModule {
         TEXT_EXAMPLES.put("currency", "EUR");
     }
 
+    /** Les règles, en clair, pour la doc d'API : « , 3 à 120 caractères, unique ». */
+    static String ruleDoc(Field f) {
+        Rules r = f.rules();
+        boolean text = f.type().equals("String") || f.type().equals("Text");
+        String bounds = r.min() != null && r.max() != null ? r.min() + " à " + r.max()
+                : r.min() != null ? "au moins " + r.min() : r.max() != null ? "au plus " + r.max() : null;
+        List<String> out = new ArrayList<>();
+        if (bounds != null) out.add(bounds + (text ? " caractères" : ""));
+        if (r.format() != null) out.add(r.format().equals("email") ? "adresse e-mail" : "URL http(s)");
+        if (f.type().equals("Enum")) out.add("l'une de : " + String.join(", ", f.values()));
+        if (r.unique()) out.add("unique (sinon 409)");
+        return out.isEmpty() ? "" : ", " + String.join(", ", out);
+    }
+
     static String docExample(Field f) {
         if (f.ref() != null) return SAMPLE_ID;
+        if ("email".equals(f.rules().format())) return "alice.martin@example.com";
+        if ("url".equals(f.rules().format())) return "https://example.com";
         return switch (f.type()) {
+            case "Enum" -> f.values().get(0);
+            case "Text" -> "Un texte long, sur plusieurs paragraphes.";
+            case "LocalDateTime" -> "2026-01-31T10:00:00";
             case "String" -> {
                 String lower = f.name().toLowerCase();
                 yield TEXT_EXAMPLES.entrySet().stream().filter(e -> lower.contains(e.getKey()))
                         .map(Map.Entry::getValue).findFirst().orElse("exemple");
             }
-            case "Integer", "Long" -> "42";
-            case "Double" -> "4.2";
+            case "Integer", "Long" -> sampleNumber(f, "42");
+            case "Double" -> sampleNumber(f, "4.2");
             case "Boolean" -> "true";
-            case "BigDecimal" -> "19.99";
+            case "BigDecimal" -> sampleNumber(f, "19.99");
             case "LocalDate" -> "2026-01-31";
             case "Instant" -> "2026-01-31T10:00:00Z";
             default -> SAMPLE_ID;
@@ -1802,7 +2149,7 @@ public class GenerateModule {
     /** Échantillons Java où la 1re référence est inconnue. */
     String badRefSamples() {
         Field first = refFields.get(0);
-        return join(fields, f -> f == first ? "UUID.randomUUID()" : f.t().javaSample(), ", ");
+        return join(fields, f -> f == first ? "UUID.randomUUID()" : javaSample(f), ", ");
     }
 
     /** Arguments de BODY.formatted(...) où la 1re référence est {@code referencedId}. */
@@ -1828,8 +2175,9 @@ public class GenerateModule {
     /** Horodatage {@code yyyyMMddHHmmss}, strictement supérieur à toute migration existante (deux générations dans la même seconde). */
     static String nextMigrationVersion(Path migrations) throws IOException {
         long version = Long.parseLong(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));
+        // Une seule suite de versions pour db/migration et db/vendor/<base> (lus ensemble par Flyway).
         if (Files.isDirectory(migrations)) {
-            try (Stream<Path> files = Files.list(migrations)) {
+            try (Stream<Path> files = Files.walk(migrations.getParent())) {
                 for (Path p : files.toList()) {
                     Matcher m = Pattern.compile("V(\\d+)__.*\\.sql").matcher(p.getFileName().toString());
                     if (m.matches()) version = Math.max(version, Long.parseLong(m.group(1)) + 1);
@@ -2610,6 +2958,14 @@ public class GenerateModule {
                 if (component.trim().equals("Long version") || component.trim().equals("Audit audit")) continue;   // null (nouveau)
                 String type = component.trim().split("\\s+")[0];
                 Type t = TYPES.get(type);
+                Path enumFile = file("domain", "main", b, "model/" + type);
+                if (t == null && Files.exists(enumFile)) {   // énumération de B : sa première valeur
+                    Matcher first = Pattern.compile("enum " + type + " \\{\\s*(\\w+)").matcher(Files.readString(enumFile));
+                    if (!first.find()) fail(enumFile + " : valeurs introuvables (modifié à la main ?).");
+                    imports.add("{{BASE}}." + b.pkg() + ".model." + type);
+                    samples.add(type + "." + first.group(1));
+                    continue;
+                }
                 if (t == null) fail(b.M() + " : type « " + type + " » non pris en charge par le test généré — à écrire à la main.");
                 if (t.importName() != null) imports.add(t.importName());
                 samples.add(type.equals("UUID") ? "UUID.randomUUID()" : t.javaSample());

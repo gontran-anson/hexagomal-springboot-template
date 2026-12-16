@@ -28,13 +28,15 @@ mvn_or_fail all-tools verify
 
 echo "→ Modules de test"
 java scripts/GenerateModule.java Sample label:String count:Integer visits:Long active:Boolean amount:BigDecimal \
-    score:Double day:LocalDate seenAt:Instant ext:UUID > /dev/null
+    score:Double day:LocalDate seenAt:Instant ext:UUID notes:Text status:Enum=DRAFT,PUBLISHED meetAt:LocalDateTime \
+    code:String:unique:max=40 rank:Integer:unique:min=1 > /dev/null
 java scripts/GenerateModule.java Tag name:String sample:Sample > /dev/null
 java scripts/GenerateModule.java Label name:String parent:Label:optional > /dev/null
 # Relations : table de liaison (clé composée) et requêtes en lot, vérifiées sur chaque base.
 java scripts/GenerateModule.java --relation add Sample hasMany Tag --on-delete=cascade > /dev/null
 java scripts/GenerateModule.java --relation add Sample belongsToMany Label > /dev/null
 hexa index:add Sample label seenAt   # index composé, vérifié sur chaque base
+hexa search:index Sample             # ?q= par index plein texte (PostgreSQL, MySQL, MariaDB), LIKE ailleurs
 
 for db in $DATABASES; do
   echo "→ Base $db"
@@ -60,6 +62,7 @@ java scripts/GenerateModule.java --remove Tag --yes > /dev/null
 java scripts/GenerateModule.java --remove Label --yes > /dev/null
 java scripts/GenerateModule.java --remove Sample --yes > /dev/null
 ls launcher/src/main/resources/db/migration | grep -q index_samples && { echo "✗ migration d'index non supprimée"; exit 1; }
+[ -e launcher/src/main/resources/db/vendor ] && { echo "✗ index plein texte non supprimé (db/vendor)"; exit 1; }
 hexa feature:remove auth-keycloak storage cache lock messaging mail --yes
 # Les migrations des outils restent (déjà appliquées ailleurs, peut-être) : on les retire ici, à la main.
 for f in launcher/src/main/resources/db/migration/V*.sql; do [ -e "$WORK/base/$f" ] || rm -f "$f"; done

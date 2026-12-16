@@ -41,7 +41,7 @@
 - Un changement de schéma = une **nouvelle** migration (`./hexa migration:create`) ; une migration appliquée est
   définitive et `ddl-auto` reste `validate` (ADR-0005). SQL portable : identifiants `"entre_guillemets"` en
   minuscules, types `VARCHAR(n)`, `NUMERIC(p, s)`, `DATE`, `${uuid}` `${instant}` `${boolean}` `${double}`
-  `${bigint}` `${integer}` `${text}`.
+  `${bigint}` `${integer}` `${text}` `${datetime}`.
 
 ## Relations (ADR-0012)
 

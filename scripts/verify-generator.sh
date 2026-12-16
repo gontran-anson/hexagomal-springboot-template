@@ -29,6 +29,9 @@ gen Tag label:String
 gen Order value:BigDecimal                       # « order » et « value » : mots réservés SQL
 gen Person name:String --plural=People
 gen BlogPost title:String address2Line:String
+# Types et règles : texte long, énumération, date-heure, unique, bornes, formats.
+gen Article title:String:max=120 slug:String:unique:max=60 body:Text:max=20000 status:Enum=DRAFT,PUBLISHED \
+    publishedAt:LocalDateTime contact:String:email site:String:url rating:Integer:min=1:max=5 price:BigDecimal:min=0 code:Long:unique
 
 echo "→ Garde-fous"
 must_fail User other:String                      # existe déjà
@@ -39,6 +42,12 @@ must_fail Foo owner:Ghost                        # référence vers un modèle i
 must_fail --remove User --yes                    # encore référencé par Post
 must_fail Foo parent:Foo:optional other:Ghost    # référence inconnue, même à côté d'une auto-référence
 must_fail Foo label:String:optional              # seul un champ référence peut être facultatif
+must_fail Foo flag:Boolean:unique                # unique : pas sur un booléen
+must_fail Foo title:String:min=5:max=2           # min > max
+must_fail Foo title:String:max=5000              # au-delà de 4000 : Text
+must_fail Foo n:Integer:email                    # format sur un nombre
+must_fail Foo status:Enum=draft                  # valeurs en majuscules
+must_fail Foo title:String:size=3                # règle inconnue
 
 echo "→ Relations"
 rel add User hasMany Post --fk=author --on-delete=cascade --preload
@@ -47,6 +56,7 @@ rel add User hasOne Bio
 rel add Post belongsToMany Tag
 rel add Category hasMany Category --fk=parent --as=children
 rel add Category hasManyThrough Comment --through=Post
+rel add Person belongsToMany Article                      # B avec énumération, date-heure, unique
 must_fail --relation add Post hasMany User                # User ne référence pas Post
 must_fail --relation add Post belongsToMany Tag           # existe déjà
 must_fail --relation add Tag belongsToMany Tag            # pivot vers soi-même
@@ -76,12 +86,15 @@ gen Tag label:String < /dev/null
 gen Order value:BigDecimal < /dev/null
 gen Person name:String --plural=People < /dev/null
 gen BlogPost title:String address2Line:String < /dev/null
+gen Article title:String:max=120 slug:String:unique:max=60 body:Text:max=20000 status:Enum=DRAFT,PUBLISHED \
+    publishedAt:LocalDateTime contact:String:email site:String:url rating:Integer:min=1:max=5 price:BigDecimal:min=0 code:Long:unique < /dev/null
 rel add User hasMany Post --fk=author --on-delete=cascade --preload
 rel add Post hasMany Comment --on-delete=restrict
 rel add User hasOne Bio
 rel add Post belongsToMany Tag
 rel add Category hasMany Category --fk=parent --as=children
 rel add Category hasManyThrough Comment --through=Post
+rel add Person belongsToMany Article                      # B avec énumération, date-heure, unique
 for d in application launcher/src/test; do
   diff -r "$AUTH/first/$d" "$AUTH/after/$d" || { echo "✗ modules verrouillés après coup ≠ générés avec l'outil auth ($d)"; exit 1; }
 done
@@ -99,7 +112,7 @@ echo "→ ./mvnw verify (modules générés)"
 ./mvnw -q -B verify > "$WORK/verify-1.log" 2>&1 || { tail -80 "$WORK/verify-1.log"; exit 1; }
 
 echo "→ Suppression"
-for r in "User posts" "Post comments" "User bio" "Post tags" "Category children" "Category comments"; do rel remove $r --yes; done
+for r in "User posts" "Post comments" "User bio" "Post tags" "Category children" "Category comments" "Person articles"; do rel remove $r --yes; done
 grep -rq --exclude-dir=target "hexa:begin relation" domain application infrastructure launcher && { echo "✗ repères de relation restants"; exit 1; }
 ls launcher/src/main/resources/db/migration | grep -q create_post_tags && { echo "✗ table de liaison non supprimée"; exit 1; }
 java scripts/GenerateModule.java --remove Comment --yes > /dev/null
