@@ -6,7 +6,7 @@
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>4.2.0</version>
+		<version>4.2.1</version>
 		<relativePath/>
 	</parent>
 
@@ -41,9 +41,9 @@
 	<properties>
 		<java.version>17</java.version>
 		<archunit.version>1.5.1</archunit.version>
-		<springdoc.version>3.2.1</springdoc.version>
+		<springdoc.version>3.3.0</springdoc.version>
 		<therapi.version>0.16.0</therapi.version>
-		<scalar.version>0.12.4</scalar.version>
+		<scalar.version>0.14.0</scalar.version>
 		<jacoco.version>0.8.16</jacoco.version>
 		<spotless.version>3.12.0</spotless.version>
 		<!-- Part minimale des lignes du domaine couvertes par ses propres tests (docs/TESTS.md). -->
